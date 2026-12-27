@@ -1,5 +1,5 @@
 import { assertEquals, assertExists, assertRejects } from '@std/assert'
-import { getSessionUserMeta, objectToQueryString } from '../../../src/services/pixiv/pixiv-now.ts'
+import { getSessionUserMeta, objectToQueryString, request } from '../../../src/services/pixiv/pixiv-now.ts'
 
 Deno.test('pixiv-now - objectToQueryString handles empty params', () => {
   const result = objectToQueryString(undefined)
@@ -44,4 +44,20 @@ Deno.test('pixiv-now - getSessionUserMeta throws on invalid meta', () => {
     assertEquals((e as Error).message.includes('未知的'), true)
   }
   assertEquals(threw, true)
+})
+
+Deno.test('pixiv-now - request uses manual redirects and rejects upstream redirects', async () => {
+  const originalFetch = globalThis.fetch
+  let seenRedirect: RequestRedirect | undefined
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenRedirect = init?.redirect
+    return new Response(null, { status: 302, headers: { location: 'https://attacker.example/leak' } })
+  }) as typeof fetch
+
+  try {
+    await assertRejects(() => request({ path: '/ajax/test' }), Error, 'Unexpected redirect')
+    assertEquals(seenRedirect, 'manual')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

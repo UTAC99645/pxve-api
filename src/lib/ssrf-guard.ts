@@ -367,6 +367,19 @@ export async function safeFetch(
     }
 
     const next = new URL(location, current)
+    // 跨源重定向时丢弃凭证/会话类请求头，防止 Cookie、Authorization 等泄露给第三方主机
+    if (next.origin !== current.origin) {
+      for (const h of [
+        'authorization',
+        'cookie',
+        'proxy-authorization',
+        'x-api-token',
+        'x-auth',
+        'x-csrf-token',
+      ]) {
+        headers.delete(h)
+      }
+    }
     current = await assertSafeUrl(next.href, { allowPrivate })
 
     const rewriteToGet = res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')

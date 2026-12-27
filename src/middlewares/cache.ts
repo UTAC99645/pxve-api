@@ -55,7 +55,7 @@ const getMetadataKey = (key: string): string => {
 
 const cacheKeysKey = 'http://__metadata__.cache.keys'
 const SENSITIVE_URL_PARAM_RE =
-  /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|PHPSESSID|ct0|secret|password)=/i
+  /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|PHPSESSID|ct0|key|secret|password)=/i
 const getMetadataCacheKeys = (keys: string[] | null) => keys?.map(getMetadataKey) || []
 const getCacheKeys = async (metadataCache: Cache) => {
   const match = await metadataCache.match(cacheKeysKey)

@@ -48,7 +48,8 @@ async function callApi(url: string, options: Record<string, any> = {}) {
   const query = options.params ? `${finalUrl.includes('?') ? '&' : '?'}${qs.stringify(options.params)}` : ''
   finalUrl += query
   if (options.data) options.body = options.data
-  const resp = await fetch(finalUrl, options)
+  // 不自动跟随重定向，避免凭证/令牌在跳转链中意外外发
+  const resp = await fetch(finalUrl, { ...options, redirect: 'manual' })
   if (resp.ok) {
     return options.responseType === 'text' ? resp.text() : resp.json()
   }

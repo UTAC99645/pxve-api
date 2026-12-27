@@ -76,6 +76,8 @@ export async function request({
   const config: Record<string, any> = {
     method,
     body: data,
+    // 禁止自动跟随上游重定向：避免 Cookie / CSRF 凭证被重定向到非 pixiv 主机
+    redirect: 'manual',
     headers: {
       'accept': 'application/json',
       'accept-language': 'zh-CN,zh;q=0.9',
@@ -109,6 +111,10 @@ export async function request({
   }
 
   const resp = await fetch(reqUrl, config)
+  if (resp.status >= 300 && resp.status < 400) {
+    await resp.body?.cancel().catch(() => {})
+    throw new Error('Unexpected redirect from pixiv')
+  }
   if (!resp.ok) {
     throw new Error('Response not ok.')
   }

@@ -26,6 +26,8 @@ export async function pixivApiProxy(reqUrl: string, req: Request) {
     method: req.method,
     body: req.body,
     headers,
+    // 不自动跟随重定向，避免转发的 Authorization 等凭证落到非 pixiv 主机
+    redirect: 'manual',
   })
 
   resp.headers.delete('Set-Cookie')

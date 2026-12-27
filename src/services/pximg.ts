@@ -6,6 +6,7 @@ import { recoverPidImage } from './pixiv/pid-recover.ts'
 
 export async function fetchPximg(path: string) {
   const resp = await proxy(`https://i.pximg.net${path}`, {
+    redirect: 'manual',
     headers: {
       Referer: 'https://www.pixiv.net/',
       ...UA_HEADER,

@@ -128,3 +128,38 @@ Deno.test('safeFetch rejects redirects to blocked ip-echo hosts', async () => {
     globalThis.fetch = originalFetch
   }
 })
+
+Deno.test('safeFetch strips credential headers on cross-origin redirects', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  let secondHeaders = new Headers()
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    calls++
+    if (calls === 1) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://8.8.8.8/next' },
+      })
+    }
+    secondHeaders = new Headers(init?.headers)
+    return new Response('ok', { status: 200 })
+  }) as typeof fetch
+  try {
+    const res = await safeFetch('https://example.com/start', {
+      headers: {
+        Cookie: 'PHPSESSID=secret',
+        Authorization: 'Bearer secret',
+        'x-auth': 'PHPSESSID=secret',
+        'x-custom': 'keep-me',
+      },
+    })
+    assertEquals(res.status, 200)
+    assertEquals(calls, 2)
+    assertEquals(secondHeaders.get('cookie'), null)
+    assertEquals(secondHeaders.get('authorization'), null)
+    assertEquals(secondHeaders.get('x-auth'), null)
+    assertEquals(secondHeaders.get('x-custom'), 'keep-me')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

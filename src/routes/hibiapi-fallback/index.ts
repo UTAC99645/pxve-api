@@ -30,6 +30,6 @@ export const hibiapiFallbackRoute = new Hono().on(
     url.protocol = 'https:'
     url.port = ''
     url.host = HIBIAPI_BASE
-    return proxy(url, { headers: UA_HEADER })
+    return proxy(url, { headers: UA_HEADER, redirect: 'manual' })
   }
 )

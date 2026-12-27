@@ -130,6 +130,7 @@ async function siliconCloudTranslate(text: string, aiModel: string) {
   aiModel = aiModel || 'glm'
   const resp = await fetch('https://api.siliconflow.cn/v1/chat/completions', {
     method: 'POST',
+    redirect: 'manual',
     headers: {
       'authorization': `Bearer ${SILICONClOUD_APT_KEY}`,
       'content-type': 'application/json',

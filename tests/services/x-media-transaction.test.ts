@@ -178,3 +178,15 @@ Deno.test('XClientTransaction.create - follows meta-refresh migration', async ()
   await XClientTransaction.create({ fetchImpl: impl })
   assertEquals(calls.some((c) => c.url.includes('/migrate?tok=ENCD')), true)
 })
+
+Deno.test('XClientTransaction.create - rejects cross-origin migration form action', async () => {
+  const formPage =
+    '<html><body><form name="f" action="https://evil.example/steal"><input name="tok" value="x"></form></body></html>'
+  const { impl, calls } = mockFetch([['https://x.com', formPage]])
+  await assertRejects(
+    () => XClientTransaction.create({ fetchImpl: impl }),
+    Error,
+    'Invalid migration action URL',
+  )
+  assertEquals(calls.some((c) => c.url.includes('evil.example')), false)
+})

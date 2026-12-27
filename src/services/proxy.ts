@@ -1,5 +1,5 @@
 import { proxy } from 'hono/proxy'
-import { MAX_DOWNLOAD_BYTES, PIXIV_COOKIE } from '@lib/const.ts'
+import { GET_API_TOKEN, MAX_DOWNLOAD_BYTES, PIXIV_COOKIE } from '@lib/const.ts'
 import { assertSafeUrl } from '@lib/ssrf-guard.ts'
 
 export async function commonProxy(req: Request) {
@@ -51,6 +51,19 @@ export async function commonProxy(req: Request) {
     reqHeaders.delete(key)
   })
 
+  // Never forward gateway credentials or client-application secrets to arbitrary upstream hosts.
+  reqHeaders.delete('x-api-token')
+  reqHeaders.delete('x-auth')
+  reqHeaders.delete('x-csrf-token')
+  reqHeaders.delete('cookie')
+  const apiToken = GET_API_TOKEN()
+  if (apiToken) {
+    const auth = reqHeaders.get('authorization')
+    if (auth === `Bearer ${apiToken}` || auth === apiToken) {
+      reqHeaders.delete('authorization')
+    }
+  }
+
   if (reqUrl.hostname != 'yande.re') {
     reqHeaders.set('host', reqUrl.host)
     reqHeaders.set('origin', reqUrl.origin)
@@ -83,6 +96,8 @@ export async function commonProxy(req: Request) {
   delHeaderKeys.forEach(key => {
     respHeaders.delete(key)
   })
+  // Never allow an upstream target to plant cookies on the API origin.
+  respHeaders.delete('set-cookie')
 
   // Enforce MAX_DOWNLOAD_BYTES for chunked / lying Content-Length responses too.
   let body: ReadableStream<Uint8Array> | null = resp.body as unknown as ReadableStream<Uint8Array> | null

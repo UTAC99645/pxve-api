@@ -309,13 +309,24 @@ export class XClientTransaction {
     const form = $("form[name='f']").length ? $("form[name='f']") : $(`form[action='${formAction}']`)
     if (form.length) {
       const action = form.attr('action') ?? formAction
+      // Only allow posting session cookies back to x.com / twitter.com.
+      let actionUrl: URL
+      try {
+        actionUrl = new URL(action, `https://${DOMAIN}/`)
+      } catch {
+        throw new Error('Invalid migration action URL')
+      }
+      const allowedHosts = [DOMAIN, `www.${DOMAIN}`, 'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com']
+      if (actionUrl.protocol !== 'https:' || !allowedHosts.includes(actionUrl.hostname)) {
+        throw new Error('Invalid migration action URL')
+      }
       const payload: Record<string, string> = {}
       form.find('input').each((_, el) => {
         const name = $(el).attr('name')
         if (name) payload[name] = $(el).attr('value') ?? ''
       })
       pageHtml = await (
-        await this.fetchImpl(`${action}/?mx=2`, {
+        await this.fetchImpl(`${actionUrl.href.replace(/\/$/, '')}/?mx=2`, {
           method: 'POST',
           headers: { ...this.ctHeaders(), 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams(payload).toString(),

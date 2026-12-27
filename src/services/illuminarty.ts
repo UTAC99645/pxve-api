@@ -23,6 +23,7 @@ export async function illuminartyImageAnalysis(url: string) {
   const response = await proxy('https://app.illuminarty.ai/api/analysis/image', {
     method: 'POST',
     body: form,
+    redirect: 'manual',
     headers: {
       Origin: 'https://app.illuminarty.ai',
       Referer: 'https://app.illuminarty.ai/',

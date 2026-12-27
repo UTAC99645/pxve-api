@@ -109,6 +109,8 @@ export const request = (
     body,
     headers,
     referrerPolicy: isBrowser ? 'no-referrer' : undefined,
+    // 不自动跟随重定向，避免携带 PIXIV_COOKIE 的请求被重定向到其他主机
+    redirect: 'manual',
   })
 }
 

@@ -35,6 +35,7 @@ export async function saucenaoSearch(file: string | Blob) {
   const response = await proxy('https://saucenao.com/search.php', {
     method: 'POST',
     body: form,
+    redirect: 'manual',
     headers: {
       Origin: 'https://saucenao.com',
       Referer: 'https://saucenao.com/',

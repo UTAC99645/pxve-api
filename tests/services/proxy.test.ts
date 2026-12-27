@@ -119,3 +119,45 @@ Deno.test('proxy service - handles HTTP errors', async () => {
     globalThis.fetch = originalFetch
   }
 })
+
+Deno.test('proxy service - strips gateway/client credentials and upstream Set-Cookie', async () => {
+  const originalFetch = globalThis.fetch
+  const prevToken = Deno.env.get('API_TOKEN')
+  Deno.env.set('API_TOKEN', 'gateway-secret')
+  let seenHeaders = new Headers()
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const req = input instanceof Request ? input : new Request(input)
+    seenHeaders = new Headers(req.headers)
+    return new Response('ok', {
+      status: 200,
+      headers: { 'content-type': 'text/plain', 'set-cookie': 'session=planted; Path=/' },
+    })
+  }) as typeof fetch
+
+  try {
+    const req = createMockRequest('https://localhost:3021/proxy/https://example.com/target', {
+      headers: {
+        'x-api-token': 'gateway-secret',
+        'authorization': 'Bearer gateway-secret',
+        'x-auth': 'PHPSESSID=user-secret',
+        'cookie': 'PHPSESSID=user-secret',
+        'x-csrf-token': 'csrf-secret',
+        'x-custom': 'keep-me',
+      },
+    })
+    const result = await commonProxy(req)
+    assertEquals(result.status, 200)
+    assertEquals(seenHeaders.get('x-api-token'), null)
+    assertEquals(seenHeaders.get('authorization'), null)
+    assertEquals(seenHeaders.get('x-auth'), null)
+    assertEquals(seenHeaders.get('cookie'), null)
+    assertEquals(seenHeaders.get('x-csrf-token'), null)
+    assertEquals(seenHeaders.get('x-custom'), 'keep-me')
+    assertEquals(result.headers.get('set-cookie'), null)
+  } finally {
+    globalThis.fetch = originalFetch
+    if (prevToken === undefined) Deno.env.delete('API_TOKEN')
+    else Deno.env.set('API_TOKEN', prevToken)
+  }
+})

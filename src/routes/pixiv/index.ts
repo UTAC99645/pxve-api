@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { openApi } from 'hono-zod-openapi'
 import z from 'zod'
 import { callPixivAction, pixivActionKeys, withPixivRefresh } from '@services/pixiv/action.ts'
+import { sanitizeUrl } from '@lib/sanitize.ts'
 
 export const pixivApiRoute = new Hono()
 
@@ -67,7 +68,7 @@ pixivApiRoute.get(
       return c.json(data, 200)
     } catch (err: any) {
       const msg = err.cause || { error: err.message || err }
-      console.error('[ERROR]:', new Date().toLocaleString('zh'), c.req.method, c.req.url, msg)
+      console.error('[ERROR]:', new Date().toLocaleString('zh'), c.req.method, sanitizeUrl(c.req.url), msg)
       return c.json(msg, 500)
     }
   }
