@@ -1,5 +1,3 @@
-import { translate as msTranslate } from 'bing-translate-api'
-import { translate as ggTranslate } from 'google-translate-api-x'
 import { translate as ydTranslate } from '../youdao.ts'
 import { SILICONClOUD_APT_KEY } from '@lib/const.ts'
 import { pixivWebApi } from './web-api.ts'
@@ -24,10 +22,12 @@ async function getNovelText(id: any) {
 const srvDefMap = (to: string, aiModel: string) =>
   ({
     ms: async (text: string) => {
+      const { translate: msTranslate } = await import('bing-translate-api')
       const resp = await msTranslate(text, null, to || 'zh-Hans')
       return resp?.translation
     },
     gg: async (text: string) => {
+      const { translate: ggTranslate } = await import('google-translate-api-x')
       const resp = await ggTranslate(text, { from: 'auto', to: to || 'zh-CN' })
       return resp?.text
     },

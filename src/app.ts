@@ -1,12 +1,9 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { etag } from 'hono/etag'
 import { prettyJSON } from 'hono/pretty-json'
 import { secureHeaders } from 'hono/secure-headers'
 import { serveStatic } from 'hono/deno'
 import { createOpenApiDocument } from 'hono-zod-openapi'
-import { Scalar } from '@scalar/hono-api-reference'
-import { swaggerUI } from '@hono/swagger-ui'
 
 import { isDedupableRequest, RequestDeduper } from '@lib/request-deduper.ts'
 import { toPublicError } from '@lib/sanitize.ts'
@@ -16,6 +13,7 @@ import { rateLimit } from './middlewares/rate-limit.ts'
 import { blocker, isAllowedOrigin } from './middlewares/blocker.ts'
 import { sharedCredentialGuard, type ServerCredentialKind } from './middlewares/shared-credential-guard.ts'
 import { cache } from './middlewares/cache.ts'
+import { lightweightEtag } from './middlewares/etag.ts'
 import { routes } from './routes/index.ts'
 
 const app = new Hono()
@@ -60,7 +58,7 @@ app.use('/api/pid/*', sharedCredentialGuard(['pixivToken', 'pixivCookie', 'gelbo
 app.use('/api/ugoira/*', sharedCredentialGuard(c => (c.req.query('zip') ? [] : ['pixivCookie'])))
 app.use(secureHeaders({ crossOriginResourcePolicy: 'same-site' }))
 app.use(blocker())
-app.get('*', etag())
+app.use('*', lightweightEtag())
 app.use(prettyJSON())
 
 if (!Deno.args.includes('--dev') && Deno.env.get('ENABLE_CACHE') == '1') {
@@ -114,10 +112,23 @@ createOpenApiDocument(
 
 const cdn = 'https://unpkg.com/@scalar/api-reference@1.43.11/dist/browser/standalone.js'
 app.get('/openapi-hibiapi.json', serveStatic({ path: './public/openapi-hibiapi.json' }))
-app.get('/docs', Scalar({ url: '/openapi.json', theme: 'elysiajs', pageTitle: 'Pxve API', cdn }))
-app.get('/docs/hibiapi', Scalar({ url: '/openapi-hibiapi.json', theme: 'purple', pageTitle: 'HibiAPI', cdn }))
-app.get('/swagger', swaggerUI({ url: '/openapi.json' }))
-app.get('/swagger/hibiapi', swaggerUI({ url: '/openapi-hibiapi.json' }))
+// Docs UI bundles are loaded on demand so they don't add startup CPU to API requests.
+app.get('/docs', async c => {
+  const { Scalar: scalarHandler } = await import('@scalar/hono-api-reference')
+  return scalarHandler({ url: '/openapi.json', theme: 'elysiajs', pageTitle: 'Pxve API', cdn })(c, async () => {})
+})
+app.get('/docs/hibiapi', async c => {
+  const { Scalar: scalarHandler } = await import('@scalar/hono-api-reference')
+  return scalarHandler({ url: '/openapi-hibiapi.json', theme: 'purple', pageTitle: 'HibiAPI', cdn })(c, async () => {})
+})
+app.get('/swagger', async c => {
+  const { swaggerUI: swaggerHandler } = await import('@hono/swagger-ui')
+  return swaggerHandler({ url: '/openapi.json' })(c, async () => {})
+})
+app.get('/swagger/hibiapi', async c => {
+  const { swaggerUI: swaggerHandler } = await import('@hono/swagger-ui')
+  return swaggerHandler({ url: '/openapi-hibiapi.json' })(c, async () => {})
+})
 
 app.notFound(c => c.json({ error: 'Not Found' }, 404))
 app.onError((err, c) => c.json(toPublicError(err), 500))

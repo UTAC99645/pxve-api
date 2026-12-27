@@ -152,6 +152,12 @@ X_MEDIA_COOKIES='{"auth_token":"xxxx","ct0":"yyyy"}'
 | `PROXY_BLOCK_PRIVATE`  | 禁止访问私网地址（1/0）                                    | `1`             |
 | `MAX_DOWNLOAD_BYTES`   | 下载文件大小上限（字节）                                   | 52428800 (50MB) |
 | `UGOIRA_MAX_ZIP_BYTES` | Ugoira ZIP 文件大小上限（字节）                            | 52428800 (50MB) |
+| `UGOIRA_MAX_FRAMES`    | Ugoira 最大帧数上限                                        | `300`           |
+| `WEBP_MAX_INPUT_PIXELS`| WebP 输入图片最大像素数（防解压炸弹）                      | `40000000`      |
+| `WEBP_MAX_SIDE`        | WebP 输出宽高上限（像素）                                  | `4096`          |
+| `WORKER_IDLE_TIMEOUT_MS` | Worker 空闲复用时间（毫秒），超时后回收                  | `60000`         |
+| `WORKER_MAX_TASKS`     | 单个 Worker 复用任务数上限，超过后重建                     | `1000`          |
+| `WORKER_QUEUE_MAX`     | Worker 等待队列上限                                        | `50`            |
 | `API_TOKEN`            | API 访问令牌，设置后需传 `Authorization: Bearer <Token>` 头  | 无            |
 
 ### CORS 说明

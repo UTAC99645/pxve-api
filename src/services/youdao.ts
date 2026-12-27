@@ -1,20 +1,17 @@
-import CryptoJS from 'crypto-js'
+import { Buffer } from 'node:buffer'
+import { createDecipheriv, createHash } from 'node:crypto'
 import { getYoudaoCredentials, UA_HEADER } from '@lib/const.ts'
 
 type YoudaoCredentials = { secretKey: string; aesKey: string; aesIv: string }
 
+const md5Bytes = (s: string) => createHash('md5').update(s, 'utf8').digest()
+
 function decryptResult(result: string, creds: YoudaoCredentials) {
-  const key = CryptoJS.MD5(creds.aesKey)
-  const iv = CryptoJS.MD5(creds.aesIv)
-  const cipher = CryptoJS.enc.Base64.parse(result.replace(/-/g, '+').replace(/_/g, '/')).toString(CryptoJS.enc.Base64)
-
-  const decrypted = CryptoJS.AES.decrypt(cipher, key, {
-    iv,
-    mode: CryptoJS.mode.CBC,
-    padding: CryptoJS.pad.Pkcs7,
-  })
-
-  const decryptedText = decrypted.toString(CryptoJS.enc.Utf8)
+  const key = md5Bytes(creds.aesKey)
+  const iv = md5Bytes(creds.aesIv)
+  const encrypted = Buffer.from(result.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
+  const decipher = createDecipheriv('aes-128-cbc', key, iv)
+  const decryptedText = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8')
   return JSON.parse(decryptedText.trim())
 }
 
@@ -29,9 +26,9 @@ export async function translate(text: string, from = 'ja', to = 'zh-CHS') {
 
   const mysticTime = Date.now().toString()
 
-  const sign = CryptoJS.MD5(`client=fanyideskweb&mysticTime=${mysticTime}&product=webfanyi&key=${creds.secretKey}`).toString(
-    CryptoJS.enc.Hex
-  )
+  const sign = createHash('md5')
+    .update(`client=fanyideskweb&mysticTime=${mysticTime}&product=webfanyi&key=${creds.secretKey}`, 'utf8')
+    .digest('hex')
 
   const headers = {
     'accept': 'application/json, text/plain, */*',

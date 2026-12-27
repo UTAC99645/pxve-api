@@ -1,7 +1,7 @@
 // @ts-types="npm:@types/qs"
 import { stringify } from 'qs'
 import { parseCookie } from 'cookie'
-import { type CheerioAPI, load } from 'cheerio'
+import type { CheerioAPI } from 'cheerio'
 import { PIXIV_COOKIE, UA_HEADER } from '@lib/const.ts'
 
 const PIXIV_ORIGIN = 'https://www.pixiv.net'
@@ -125,7 +125,8 @@ export async function request({
   }
 }
 
-export function getSessionUserMeta(html: string) {
+export async function getSessionUserMeta(html: string) {
+  const { load } = await import('cheerio')
   const $ = load(html)
   const $legacyGlobalMeta = $('meta[name="global-data"]')
   const $nextDataScript = $('script#__NEXT_DATA__')

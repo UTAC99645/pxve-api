@@ -1,7 +1,9 @@
 // src/services/x-media/transaction.ts
-import { type CheerioAPI, load } from 'cheerio'
+import type { CheerioAPI } from 'cheerio'
 
 export const DOMAIN = 'x.com'
+
+const loadHtml = async (html: string) => (await import('cheerio')).load(html)
 export const DEFAULT_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15'
 
@@ -316,7 +318,7 @@ export class XClientTransaction {
   async init(): Promise<void> {
     const res = await this.xFetch(`https://${DOMAIN}`, { headers: this.ctHeaders() })
     const html = await this.handleMigration(await res.text())
-    const $ = load(html)
+    const $ = await loadHtml(html)
     const key = $('meta[name="twitter-site-verification"]').attr('content')
     if (!key) throw new Error("Couldn't get key from the page source")
     this.key = key
@@ -330,11 +332,11 @@ export class XClientTransaction {
   /** Port of handle_x_migration: meta-refresh redirect then form[name=f] POST. */
   private async handleMigration(html: string): Promise<string> {
     const formAction = `https://${DOMAIN}/x/migrate`
-    const refresh = load(html)('meta[http-equiv="refresh"]').toString()
+    const refresh = (await loadHtml(html))('meta[http-equiv="refresh"]').toString()
     const match = MIGRATION_URL_REGEX.exec(refresh) ?? MIGRATION_URL_REGEX.exec(html)
     let pageHtml = html
     if (match) pageHtml = await (await this.xFetch(match[0], { headers: this.ctHeaders() })).text()
-    const $ = load(pageHtml)
+    const $ = await loadHtml(pageHtml)
     const form = $("form[name='f']").length ? $("form[name='f']") : $(`form[action='${formAction}']`)
     if (form.length) {
       const action = form.attr('action') ?? formAction

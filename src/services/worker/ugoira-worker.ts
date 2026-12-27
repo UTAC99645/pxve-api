@@ -5,6 +5,15 @@ import { safeFetch } from '@lib/ssrf-guard.ts'
 import { pixivWebApi } from '../pixiv/web-api.ts'
 
 export const UGOIRA_MAX_ZIP_BYTES = Number(Deno.env.get('UGOIRA_MAX_ZIP_BYTES') ?? 52428800)
+export const UGOIRA_MAX_FRAMES = Number(Deno.env.get('UGOIRA_MAX_FRAMES') ?? 300)
+const UGOIRA_MIN_RATE = 1
+const UGOIRA_MAX_RATE = 60
+
+const clampRate = (value: unknown): string => {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return '16'
+  return String(Math.min(UGOIRA_MAX_RATE, Math.max(UGOIRA_MIN_RATE, n)))
+}
 
 /**
  * Validate that a zip entry name is safe (no path traversal).
@@ -120,14 +129,14 @@ async function validateZipEntries(zipPath: string) {
     const lines = decoder.decode(fb.stdout).split('\n')
     // unzip -l format: lines with entries are indented, skip headers/footers
     // Name column starts at position 28 (after Length, Date, Time columns)
+    const names: string[] = []
     for (const line of lines) {
       const trimmed = line.trim()
       if (!trimmed || trimmed.startsWith('---') || trimmed.startsWith('Length')) continue
       const name = trimmed.length > 28 ? line.slice(28).trim() : ''
-      if (name && !name.endsWith('/')) {
-        checkEntry(name)
-      }
+      if (name) names.push(name)
     }
+    enforceEntryLimits(names)
     return
   }
 
@@ -135,9 +144,21 @@ async function validateZipEntries(zipPath: string) {
   const entries = decoder
     .decode(stdout)
     .split('\n')
-    .filter(e => e.trim())
+    .map(e => e.trim())
+    .filter(Boolean)
+  enforceEntryLimits(entries)
+}
+
+function enforceEntryLimits(entries: string[]) {
   for (const entry of entries) {
     checkEntry(entry)
+  }
+  const frames = entries.filter(entry => !entry.endsWith('/') && /\.(jpe?g|png|webp|bmp)$/i.test(entry)).length
+  if (frames === 0) {
+    throw new Error('zip contains no image frames')
+  }
+  if (frames > UGOIRA_MAX_FRAMES) {
+    throw new Error(`too many frames: ${frames} exceeds limit of ${UGOIRA_MAX_FRAMES}`)
   }
 }
 
@@ -181,7 +202,8 @@ async function convertImages(imagesDir: string, outputFilePath: string, rate: st
   }
 }
 
-async function downloadAndConvert(zipUrl: string, rate: string, id: string, ext: UgoiraConvertExt = 'avif') {
+async function downloadAndConvert(zipUrl: string, rawRate: string, id: string, ext: UgoiraConvertExt = 'avif') {
+  const rate = clampRate(rawRate)
   const tempDir = await Deno.makeTempDir()
   try {
     const imagesDir = join(tempDir, `images_${id}`)

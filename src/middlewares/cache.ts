@@ -35,6 +35,7 @@ interface CacheMetadata {
   lastAccessedAt: number
   expiresAt: number | null
   key: string
+  size?: number
 }
 
 /**
@@ -53,30 +54,22 @@ const getMetadataKey = (key: string): string => {
   return `${key}&__metadata__`
 }
 
-const cacheKeysKey = 'http://__metadata__.cache.keys'
+const LEGACY_CACHE_KEYS_KEY = 'http://__metadata__.cache.keys'
 const SENSITIVE_URL_PARAM_RE =
   /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|PHPSESSID|ct0|key|secret|password)=/i
-const getMetadataCacheKeys = (keys: string[] | null) => keys?.map(getMetadataKey) || []
-const getCacheKeys = async (metadataCache: Cache) => {
-  const match = await metadataCache.match(cacheKeysKey)
-  if (!match) return null
-  const keys = (await match.json()) as string[]
-  return [...new Set(keys)]
-}
-const setCacheKey = async (metadataCache: Cache, key: string, { isDelete = false } = {}) => {
-  let keys = await getCacheKeys(metadataCache)
-  if (!keys) keys = []
-  if (isDelete) {
-    keys = keys.filter(e => e != key)
-  } else {
-    keys.push(key)
+const METADATA_HIT_WRITE_INTERVAL = 30_000
+/**
+ * List metadata entry keys directly from CacheStorage. This avoids keeping a
+ * separate index entry that had to be rewritten (O(n)) on every store/delete.
+ */
+const listMetadataKeys = async (metadataCache: Cache): Promise<string[]> => {
+  const requests = await metadataCache.keys()
+  const keys: string[] = []
+  for (const request of requests) {
+    if (request.url === LEGACY_CACHE_KEYS_KEY) continue
+    keys.push(request.url)
   }
-  await metadataCache.put(
-    cacheKeysKey,
-    new Response(JSON.stringify(keys), {
-      headers: { 'Content-Type': 'application/json' },
-    })
-  )
+  return keys
 }
 
 /**
@@ -85,25 +78,23 @@ const setCacheKey = async (metadataCache: Cache, key: string, { isDelete = false
 const cleanExpiredEntries = async (cache: Cache, metadataCache: Cache, now: number = Date.now()): Promise<void> => {
   console.log('[cache-middleware]: clean expired entries')
   try {
-    const metadataKeys = getMetadataCacheKeys(await getCacheKeys(metadataCache))
-    const expiredKeys: string[] = []
-    for (const request of metadataKeys) {
-      const metadataResponse = await metadataCache.match(request)
+    const metadataKeys = await listMetadataKeys(metadataCache)
+    const expired: Array<{ key: string; metadataKey: string }> = []
+    for (const metadataKey of metadataKeys) {
+      const metadataResponse = await metadataCache.match(metadataKey)
       if (!metadataResponse) continue
       const metadata = (await metadataResponse.json()) as CacheMetadata
 
       // Check if expired
       if (metadata.expiresAt && metadata.expiresAt < now) {
-        expiredKeys.push(metadata.key)
+        expired.push({ key: metadata.key, metadataKey })
       }
     }
     // Delete expired entries from both caches
     await Promise.all(
-      expiredKeys.map(async key => {
-        const metadataKey = getMetadataKey(key)
+      expired.map(async ({ key, metadataKey }) => {
         await cache.delete(key)
         await metadataCache.delete(metadataKey)
-        await setCacheKey(metadataCache, key, { isDelete: true })
       })
     )
   } catch (error) {
@@ -123,43 +114,33 @@ const enforceCacheSizeLimit = async (
   if (!maxSizeBytes && !maxEntries) return
   console.log('[cache-middleware]: enforce cache size limit (LRU)')
   try {
-    const metadataKeys = getMetadataCacheKeys(await getCacheKeys(metadataCache))
+    const metadataKeys = await listMetadataKeys(metadataCache)
     if (metadataKeys.length === 0) return
-    // Collect all metadata with sizes
-    const entries: Array<{ metadata: CacheMetadata; size: number }> = []
-    for (const request of metadataKeys) {
-      const metadataResponse = await metadataCache.match(request)
+    // Collect metadata using stored sizes (no response body reads needed)
+    const entries: Array<{ metadata: CacheMetadata; metadataKey: string; size: number }> = []
+    for (const metadataKey of metadataKeys) {
+      const metadataResponse = await metadataCache.match(metadataKey)
       if (!metadataResponse) continue
       const metadata = (await metadataResponse.json()) as CacheMetadata
-      const cachedResponse = await cache.match(metadata.key)
-
-      if (cachedResponse) {
-        // Estimate response size (note: exact size may vary by runtime)
-        const clonedResponse = cachedResponse.clone()
-        const blob = await clonedResponse.blob()
-        const size = blob.size
-        entries.push({ metadata, size })
-      }
+      entries.push({ metadata, metadataKey, size: metadata.size ?? 0 })
     }
     // Sort by lastAccessedAt (oldest first - LRU)
     entries.sort((a, b) => a.metadata.lastAccessedAt - b.metadata.lastAccessedAt)
     // Determine entries to delete based on both maxEntries and maxSizeBytes
     let totalSize = entries.reduce((sum, entry) => sum + entry.size, 0)
-    const entriesToDelete: string[] = []
+    const entriesToDelete: Array<{ metadataKey: string; key: string; size: number }> = []
     for (const entry of entries) {
       const exceedsEntries = maxEntries !== undefined && entries.length - entriesToDelete.length > maxEntries
       const exceedsSize = maxSizeBytes !== undefined && totalSize > maxSizeBytes
       if (!exceedsEntries && !exceedsSize) break
       totalSize -= entry.size
-      entriesToDelete.push(entry.metadata.key)
+      entriesToDelete.push({ metadataKey: entry.metadataKey, key: entry.metadata.key, size: entry.size })
     }
     // Batch delete all excess entries at once
     await Promise.all(
-      entriesToDelete.map(async key => {
-        const metadataKey = getMetadataKey(key)
+      entriesToDelete.map(async ({ key, metadataKey }) => {
         await cache.delete(key)
         await metadataCache.delete(metadataKey)
-        await setCacheKey(metadataCache, key, { isDelete: true })
       })
     )
   } catch (error) {
@@ -197,6 +178,7 @@ const startBackgroundCleanup = (
       console.error('Error in background cleanup:', error)
     }
   }, cleanupInterval)
+  if (typeof Deno.unrefTimer === 'function') Deno.unrefTimer(timerId)
   // Return cleanup function
   return () => clearInterval(timerId)
 }
@@ -381,8 +363,8 @@ export const cache = (options: {
       if (!isExpired && !shouldBypass) {
         c.header('X-Cache', 'HIT')
 
-        // Update metadata access time
-        if (cachedMetadata) {
+        // Update metadata access time (throttled to avoid a write per hit)
+        if (cachedMetadata && now - cachedMetadata.lastAccessedAt > METADATA_HIT_WRITE_INTERVAL) {
           cachedMetadata.lastAccessedAt = now
           await metadataCache.put(
             metadataKey,
@@ -404,7 +386,6 @@ export const cache = (options: {
       if (isExpired || shouldBypass) {
         await cache.delete(key)
         await metadataCache.delete(metadataKey)
-        await setCacheKey(metadataCache, key, { isDelete: true })
       }
     }
 
@@ -432,6 +413,15 @@ export const cache = (options: {
     c.header('X-Cache', response ? 'EXPIRED' : 'MISS')
 
     const res = c.res.clone()
+    const declaredSize = Number(c.res.headers.get('content-length') || 0)
+    let size = Number.isFinite(declaredSize) && declaredSize > 0 ? declaredSize : 0
+    if (!size) {
+      try {
+        size = (await res.clone().arrayBuffer()).byteLength
+      } catch {
+        size = 0
+      }
+    }
 
     // Calculate expiration
     let expiresAt: number | null = null
@@ -447,12 +437,13 @@ export const cache = (options: {
       await enforceCacheSizeLimit(cache, metadataCache, maxSizeBytes, maxEntries)
     }
 
-    // Store metadata
+    // Store metadata (size is recorded so LRU never has to read response bodies)
     const metadata: CacheMetadata = {
       createdAt: now,
       lastAccessedAt: now,
       expiresAt,
       key,
+      size,
     }
 
     await cache.put(key, res)
@@ -462,7 +453,6 @@ export const cache = (options: {
         headers: { 'Content-Type': 'application/json' },
       })
     )
-    await setCacheKey(metadataCache, key)
   }
 }
 
@@ -493,7 +483,6 @@ export const deleteCacheEntry = async (cacheName: string, key: string): Promise<
     const [deletedFromCache, deletedFromMetadata] = await Promise.all([
       cache.delete(key),
       metadataCache.delete(metadataKey),
-      setCacheKey(metadataCache, key, { isDelete: true }),
     ])
 
     return deletedFromCache || deletedFromMetadata
@@ -524,35 +513,26 @@ export const getCacheStats = async (
       expiresAt: number | null
       size: number
     }> = []
-    const metadataKeys = getMetadataCacheKeys(await getCacheKeys(metadataCache))
-    console.log('metadataKeys: ', metadataKeys)
+    const metadataKeys = await listMetadataKeys(metadataCache)
     const now = Date.now()
     let expiredCount = 0
     let totalSize = 0
-    for (const request of metadataKeys) {
-      const metadataResponse = await metadataCache.match(request)
+    for (const metadataKey of metadataKeys) {
+      const metadataResponse = await metadataCache.match(metadataKey)
       if (!metadataResponse) continue
       const metadata = (await metadataResponse.json()) as CacheMetadata
-      console.log('metadata: ', metadata)
-      const cachedResponse = await cache.match(metadata.key)
-
-      if (cachedResponse) {
-        const clonedResponse = cachedResponse.clone()
-        const blob = await clonedResponse.blob()
-        const size = blob.size
-        console.log('size: ', size)
-        totalSize += size
-        if (metadata.expiresAt && metadata.expiresAt < now) {
-          expiredCount++
-        }
-        entries.push({
-          key: metadata.key,
-          createdAt: metadata.createdAt,
-          lastAccessedAt: metadata.lastAccessedAt,
-          expiresAt: metadata.expiresAt,
-          size,
-        })
+      const size = metadata.size ?? 0
+      totalSize += size
+      if (metadata.expiresAt && metadata.expiresAt < now) {
+        expiredCount++
       }
+      entries.push({
+        key: metadata.key,
+        createdAt: metadata.createdAt,
+        lastAccessedAt: metadata.lastAccessedAt,
+        expiresAt: metadata.expiresAt,
+        size,
+      })
     }
     return {
       count: entries.length,

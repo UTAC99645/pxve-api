@@ -1,9 +1,10 @@
-import { type Cheerio, type CheerioAPI, load } from 'cheerio'
+import type { Cheerio, CheerioAPI } from 'cheerio'
 import { UA_HEADER } from '@lib/const.ts'
 import { objectToQueryString } from './pixiv/pixiv-now.ts'
 
 const languages = ['en', 'zh-tw', 'zh', 'ko', 'th', 'ms', 'ja']
 const getLang = (lang: string) => languages.find(e => lang.toLowerCase().includes(e)) || 'en'
+const loadHtml = async (html: string) => (await import('cheerio')).load(html)
 
 export async function fetchPixivisionList(query: Record<string, any>) {
   const { type = 'illustration', lang = 'zh', page } = query
@@ -20,7 +21,7 @@ export async function fetchPixivisionList(query: Record<string, any>) {
   const htmlResp = await fetch(config.url + objectToQueryString(params), config)
   if (!htmlResp.ok) throw new Error(htmlResp.statusText)
   const data: any = {}
-  const $ = load(await htmlResp.text())
+  const $ = await loadHtml(await htmlResp.text())
 
   const $articles = $('.main-column-container ._article-card')
   data.articles = $articles
@@ -103,7 +104,7 @@ export async function fetchPixivisionDetail(id: string, query: Record<string, an
   const htmlResp = await fetch(config.url, config)
   if (!htmlResp.ok) throw new Error(htmlResp.statusText)
   const data: any = {}
-  const $ = load(await htmlResp.text())
+  const $ = await loadHtml(await htmlResp.text())
 
   data.title = $('.am__title').text()
   data.cover = $('._article-illust-eyecatch img').attr('src')
@@ -197,7 +198,7 @@ export async function fetchPixivisionDetailContent(query: Record<string, any>) {
   const htmlResp = await fetch(config.url, config)
   if (!htmlResp.ok) throw new Error(htmlResp.statusText)
   const data: any = {}
-  const $ = load(await htmlResp.text())
+  const $ = await loadHtml(await htmlResp.text())
 
   $('a').removeAttr('target')
 

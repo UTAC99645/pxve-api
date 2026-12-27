@@ -109,6 +109,18 @@ export async function commonProxy(req: Request) {
   // Never allow an upstream target to plant cookies on the API origin.
   respHeaders.delete('set-cookie')
 
+  // Cache anonymous GET image responses at the CDN (public image proxy use case).
+  const hadCredentials = Boolean(
+    req.headers.get('authorization') ||
+      req.headers.get('cookie') ||
+      req.headers.get('x-auth') ||
+      req.headers.get('x-api-token')
+  )
+  const upstreamType = (respHeaders.get('content-type') || '').toLowerCase()
+  if (!hadCredentials && req.method.toUpperCase() === 'GET' && resp.status === 200 && upstreamType.startsWith('image/')) {
+    respHeaders.set('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400')
+  }
+
   // Enforce MAX_DOWNLOAD_BYTES for chunked / lying Content-Length responses too.
   let body: ReadableStream<Uint8Array> | null = resp.body as unknown as ReadableStream<Uint8Array> | null
   if (body) {

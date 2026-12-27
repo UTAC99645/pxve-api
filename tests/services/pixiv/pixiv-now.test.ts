@@ -18,7 +18,7 @@ Deno.test('pixiv-now - objectToQueryString handles array params', () => {
   assertEquals(result.includes('tags=tag2'), true)
 })
 
-Deno.test('pixiv-now - getSessionUserMeta parses legacy global meta', () => {
+Deno.test('pixiv-now - getSessionUserMeta parses legacy global meta', async () => {
   const html = `
     <html>
       <head>
@@ -27,18 +27,18 @@ Deno.test('pixiv-now - getSessionUserMeta parses legacy global meta', () => {
     </html>
   `
 
-  const result = getSessionUserMeta(html)
+  const result = await getSessionUserMeta(html)
   assertEquals(result.userData.id, 123)
   assertEquals(result.userData.name, 'test')
   assertEquals(result.token, 'abc123')
 })
 
-Deno.test('pixiv-now - getSessionUserMeta throws on invalid meta', () => {
+Deno.test('pixiv-now - getSessionUserMeta throws on invalid meta', async () => {
   const html = '<html><head></head><body>no meta</body></html>'
 
   let threw = false
   try {
-    getSessionUserMeta(html)
+    await getSessionUserMeta(html)
   } catch (e) {
     threw = true
     assertEquals((e as Error).message.includes('未知的'), true)

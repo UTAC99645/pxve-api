@@ -4,6 +4,7 @@ FROM denoland/deno:alpine-2.9.10
 EXPOSE 3021
 
 ENV PORT=3021
+ENV DENO_NO_UPDATE_CHECK=1
 
 WORKDIR /app
 
@@ -21,4 +22,4 @@ COPY --chown=deno:deno . .
 # Cache all dependencies (including dynamic worker entrypoints) at build time.
 RUN deno cache ./src/app.ts ./src/services/worker/webp-worker.ts ./src/services/worker/ugoira-worker.ts
 
-CMD ["run", "--allow-all", "./src/app.ts"]
+CMD ["run", "--cached-only", "--no-prompt", "--allow-all", "./src/app.ts"]

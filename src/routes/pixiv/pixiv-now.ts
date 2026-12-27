@@ -149,7 +149,7 @@ pixivNowRoute.get(
       headers: c.req.header(),
       returnText: true,
     })
-    const meta = getSessionUserMeta(data)
+    const meta = await getSessionUserMeta(data)
 
     return c.json(meta, 200, {
       'Set-Cookie': `CSRFTOKEN=${meta.token}; path=/; secure`,

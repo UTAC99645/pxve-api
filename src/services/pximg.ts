@@ -15,7 +15,11 @@ export async function fetchPximg(path: string) {
 
   if (!resp.ok) throw new Error('Response not ok.')
 
-  return resp
+  // Long-lived immutable images: let the CDN absorb repeat requests.
+  const headers = new Headers(resp.headers)
+  headers.delete('set-cookie')
+  headers.set('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400')
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers })
 }
 
 export async function fetchPximgByPidPath(path: string) {

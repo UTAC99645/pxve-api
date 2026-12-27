@@ -15,6 +15,12 @@ export const ugoiraExtRegex = new RegExp(`^\\d+\\.(${Object.keys(ugoiraMimeTypes
 
 export async function convertUgoira(ugoiraId: string, zip?: string, rate?: string) {
   if (!ugoiraExtRegex.test(ugoiraId)) throw new Error('Invalid ugoira extension')
+  if (rate !== undefined) {
+    const fps = Number(rate)
+    if (!Number.isInteger(fps) || fps < 1 || fps > 60) {
+      throw new Error('Invalid rate: must be an integer between 1 and 60')
+    }
+  }
   const [id, ext] = ugoiraId.split('.') as [string, UgoiraConvertExt]
 
   const result = await ugoiraWorkerPool.addTask({ id, zip, rate, ext })

@@ -1,11 +1,9 @@
 import { Hono } from 'hono'
 import { openApi } from 'hono-zod-openapi'
 import z from 'zod'
-// @ts-types="npm:@types/qrcode"
-import QRCode from 'qrcode'
 
 const QRCodeQuerySchema = z.object({
-  text: z.string().min(1).meta({ description: '二维码内容', example: 'https://example.com' }),
+  text: z.string().min(1).max(2048).meta({ description: '二维码内容', example: 'https://example.com' }),
   size: z.coerce.number().int().min(50).max(1000).default(200).meta({
     description: '二维码尺寸 (50-1000)',
     example: 200,
@@ -50,6 +48,7 @@ export const qrcodeRoute = new Hono()
 
       // Generate QR code buffer
       try {
+        const { default: QRCode } = await import('qrcode')
         const buffer = await QRCode.toBuffer(text, {
           errorCorrectionLevel: level || 'M',
           width: size,
@@ -62,14 +61,14 @@ export const qrcodeRoute = new Hono()
 
         if (encode === 'base64') {
           return c.text(`data:image/png;base64,${buffer.toString('base64')}`, 200, {
-            'Cache-Control': 'max-age=31536000',
+            'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
           })
         }
 
         return new Response(new Uint8Array(buffer), {
           headers: {
             'Content-Type': 'image/png',
-            'Cache-Control': 'max-age=31536000',
+            'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
           },
         })
       } catch (err: unknown) {
