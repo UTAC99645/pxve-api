@@ -1,5 +1,11 @@
 // src/services/x-media/api.ts
-import { DEFAULT_UA, DOMAIN, getSharedTransaction, type XClientTransaction } from './transaction.ts'
+import {
+  assertAllowedXUrl,
+  DEFAULT_UA,
+  DOMAIN,
+  getSharedTransaction,
+  type XClientTransaction,
+} from './transaction.ts'
 
 export type { XClientTransaction }
 
@@ -216,9 +222,15 @@ export class XClient {
     if (extraParams) Object.assign(params, extraParams)
     const qs = new URLSearchParams(flattenParams(params))
     const tid = await (await this.transaction).generateTransactionId('GET', url)
+    assertAllowedXUrl(url)
     const res = await this.fetchImpl(`${url}?${qs}`, {
       headers: { ...this.baseHeaders(), 'X-Client-Transaction-Id': tid },
+      redirect: 'manual',
     })
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {})
+      throw new Error(`x-api ${url} returned unexpected redirect ${res.status}`)
+    }
     const body = await res.text()
     if (!res.ok) throw new Error(`x-api ${url} failed: ${res.status} ${body.slice(0, 300)}`)
     let json: any

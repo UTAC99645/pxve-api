@@ -1,6 +1,6 @@
 // src/services/x-media/index.ts — native Deno implementation (no Python subprocess).
-import { join } from '@std/path'
 import { XClient } from './api.ts'
+import { getXMediaCookiesPath } from './cookies.ts'
 
 const DEFAULT_LIMIT = 40
 const userNameRe = /^[A-Za-z0-9_]{1,15}$/
@@ -28,8 +28,7 @@ async function createXClient(): Promise<XClient> {
     return new XClient(cookies)
   }
   // cookies.json is re-read per request: editing the file takes effect without restart.
-  const path = Deno.env.get('X_MEDIA_COOKIES_FILE') ?? join(import.meta.dirname!, 'cookies.json')
-  return XClient.fromCookiesFile(path)
+  return XClient.fromCookiesFile(getXMediaCookiesPath())
 }
 
 export async function runFetchXMediaCmd(userName?: string, userId?: string, nextCursor?: string) {

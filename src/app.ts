@@ -8,12 +8,13 @@ import { createOpenApiDocument } from 'hono-zod-openapi'
 import { Scalar } from '@scalar/hono-api-reference'
 import { swaggerUI } from '@hono/swagger-ui'
 
-import { RequestDeduper } from '@lib/request-deduper.ts'
+import { isDedupableRequest, RequestDeduper } from '@lib/request-deduper.ts'
 import { toPublicError } from '@lib/sanitize.ts'
 import { optionalAuth } from './middlewares/optional-auth.ts'
 import { logger } from './middlewares/logger.ts'
 import { rateLimit } from './middlewares/rate-limit.ts'
 import { blocker, isAllowedOrigin } from './middlewares/blocker.ts'
+import { sharedCredentialGuard, type ServerCredentialKind } from './middlewares/shared-credential-guard.ts'
 import { cache } from './middlewares/cache.ts'
 import { routes } from './routes/index.ts'
 
@@ -22,13 +23,41 @@ const app = new Hono()
 app.use(logger())
 app.use(
   cors({
-    origin: o => (isAllowedOrigin(o) ? o : undefined),
+    origin: (o, c) => {
+      try {
+        const host = new URL(c.req.url).host
+        return isAllowedOrigin(o, host) ? o : undefined
+      } catch {
+        return undefined
+      }
+    },
     maxAge: 3600,
     credentials: true,
   })
 )
 app.use(rateLimit())
 app.use(optionalAuth())
+
+// Server-side shared credentials (PIXIV_COOKIE, PIXIV_ACCOUNT_TOKEN, SAUCENAO_API_KEY,
+// SILICONClOUD_APT_KEY, X cookies, Gelbooru key) are refused for unauthenticated
+// callers unless API_TOKEN is configured or ALLOW_PUBLIC_SHARED_CREDENTIALS=1.
+app.use('/api/pixiv', sharedCredentialGuard(['pixivToken']))
+app.use('/api/pixiv/*', sharedCredentialGuard(['pixivToken']))
+app.use('/api/pixiv-now/*', sharedCredentialGuard(['pixivNowCookie']))
+app.use('/api/pixiv-web-api/*', sharedCredentialGuard(['pixivCookie']))
+app.use('/api/pixiv-novel-translate/*', sharedCredentialGuard(c => {
+  const kinds: ServerCredentialKind[] = ['pixivCookie']
+  const srv = c.req.query('srv')
+  if (srv === 'sc') kinds.push('silicon')
+  if (srv === 'yd') kinds.push('youdao')
+  return kinds
+}))
+app.use('/api/sauce', sharedCredentialGuard(['saucenao']))
+app.use('/api/sauce/*', sharedCredentialGuard(['saucenao']))
+app.use('/api/x/media', sharedCredentialGuard(['xMedia']))
+app.use('/api/pid-recover/*', sharedCredentialGuard(['gelbooru']))
+app.use('/api/pid/*', sharedCredentialGuard(['pixivToken', 'pixivCookie', 'gelbooru']))
+app.use('/api/ugoira/*', sharedCredentialGuard(c => (c.req.query('zip') ? [] : ['pixivCookie'])))
 app.use(secureHeaders({ crossOriginResourcePolicy: 'same-site' }))
 app.use(blocker())
 app.get('*', etag())
@@ -95,14 +124,10 @@ app.onError((err, c) => c.json(toPublicError(err), 500))
 
 const deduper = new RequestDeduper()
 const port = Number(Deno.env.get('PORT') ?? 3021)
-Deno.serve({ hostname: '0.0.0.0', port }, (req, ...args) => {
-  const skipDeduper = Boolean(
-    req.method.toUpperCase() != 'GET' ||
-    req.headers.get('authorization') ||
-    req.headers.get('x-auth') ||
-    req.headers.get('cookie')?.includes('PHPSESSID')
-  )
-  return skipDeduper ? app.fetch(req, ...args) : deduper.run(req.url, async () => await app.fetch(req, ...args))
-})
+Deno.serve({ hostname: '0.0.0.0', port }, (req, ...args) =>
+  isDedupableRequest(req)
+    ? deduper.run(req.url, async () => await app.fetch(req, ...args))
+    : app.fetch(req, ...args)
+)
 
 export { app }

@@ -82,10 +82,15 @@ docker run -d -p 3021:3021 --env-file .env pxve-api
 
 ### Security Configuration
 
-| Environment Variable | Description                                       |
-| -------------------- | ------------------------------------------------- |
-| `ACCEPT_DOMAINS`     | Request origin domain whitelist (comma-separated) |
-| `UA_BLACKLIST`       | User-Agent blacklist (comma-separated)            |
+| Environment Variable | Description |
+| -------------------- | ----------- |
+| `ACCEPT_DOMAINS` | Request origin domain whitelist (comma-separated). Empty means same-origin only |
+| `CORS_ALLOW_ALL` | Set to `1` to explicitly allow every origin (dangerous: reflects any Origin with credentials) |
+| `UA_BLACKLIST` | User-Agent blacklist (comma-separated) |
+| `API_TOKEN` | Gateway access token; when set all non-doc endpoints require `Authorization: Bearer <Token>` or `X-Api-Token` |
+| `ALLOW_PUBLIC_SHARED_CREDENTIALS` | Allow unauthenticated use of server-side shared credentials (default `0`; configure `API_TOKEN` instead) |
+
+> Secure default: if any server-side shared credential is configured (`PIXIV_COOKIE`, `PIXIV_ACCOUNT_TOKEN`, `SAUCENAO_API_KEY`, `SILICONClOUD_APT_KEY`, `X_MEDIA_COOKIES`, Gelbooru key) and `API_TOKEN` is unset, endpoints that consume those credentials return 403 for anonymous callers unless `ALLOW_PUBLIC_SHARED_CREDENTIALS=1` is explicitly set.
 
 ### Pixiv Configuration
 
@@ -102,6 +107,13 @@ docker run -d -p 3021:3021 --env-file .env pxve-api
 | `HIBIAPI_BASE`         | Backup HibiAPI service domain | API forwarding    |
 | `SAUCENAO_API_KEY`     | SauceNAO API Key              | Image search      |
 | `SILICONClOUD_APT_KEY` | SiliconFlow API Key           | Novel translation |
+| `GELBOORU_API_KEY` / `GELBOORU_USER_ID` | Gelbooru API credentials | PID recovery (source skipped when unset) |
+| `YOUDAO_SECRET_KEY` / `YOUDAO_AES_KEY` / `YOUDAO_AES_IV` | Youdao web-translate keys | Novel translation `srv=yd` (errors when unset) |
+
+### CORS Notes
+
+- With `ACCEPT_DOMAINS` empty, only same-origin requests are allowed; arbitrary Origins are no longer reflected. Set `CORS_ALLOW_ALL=1` to explicitly allow all origins (dangerous).
+- All user-controlled upstream URLs are fetched through a local pinned-IP egress proxy: DNS is validated once and the socket connects to the validated IP, eliminating the DNS rebinding window.
 
 ## 📚 API Documentation
 

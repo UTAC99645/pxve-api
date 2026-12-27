@@ -41,3 +41,18 @@ export const UA_HEADER = {
 
 export const HIBIAPI_BASE = Deno.env.get('HIBIAPI_BASE')?.trim()
 export const SILICONClOUD_APT_KEY = Deno.env.get('SILICONClOUD_APT_KEY')?.trim()
+
+/** Gelbooru API credentials (must be supplied via env; never hardcode). */
+export const getGelbooruCredentials = (): { apiKey: string; userId: string } | null => {
+  const apiKey = Deno.env.get('GELBOORU_API_KEY')?.trim()
+  const userId = Deno.env.get('GELBOORU_USER_ID')?.trim()
+  return apiKey && userId ? { apiKey, userId } : null
+}
+
+/** Youdao web-translate signing/encryption keys (must be supplied via env; never hardcode). */
+export const getYoudaoCredentials = (): { secretKey: string; aesKey: string; aesIv: string } | null => {
+  const secretKey = Deno.env.get('YOUDAO_SECRET_KEY')?.trim()
+  const aesKey = Deno.env.get('YOUDAO_AES_KEY')?.trim()
+  const aesIv = Deno.env.get('YOUDAO_AES_IV')?.trim()
+  return secretKey && aesKey && aesIv ? { secretKey, aesKey, aesIv } : null
+}

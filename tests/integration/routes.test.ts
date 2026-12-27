@@ -56,20 +56,27 @@ Deno.test('API Routes - error handling', async () => {
 })
 
 Deno.test('API Routes - CORS support', async () => {
-  const req = createMockRequest('https://localhost:3021/', {
-    method: 'OPTIONS',
-    headers: {
-      'Origin': 'https://pixiv.pictures',
-      'Access-Control-Request-Method': 'GET',
-      'user-agent': BROWSER_UA,
-    },
-  })
+  const prev = Deno.env.get('ACCEPT_DOMAINS')
+  Deno.env.set('ACCEPT_DOMAINS', 'pixiv.pictures')
+  try {
+    const req = createMockRequest('https://localhost:3021/', {
+      method: 'OPTIONS',
+      headers: {
+        'Origin': 'https://pixiv.pictures',
+        'Access-Control-Request-Method': 'GET',
+        'user-agent': BROWSER_UA,
+      },
+    })
 
-  const res = await app.fetch(req)
-  assertEquals(res.status, 204)
+    const res = await app.fetch(req)
+    assertEquals(res.status, 204)
 
-  const corsHeader = res.headers.get('access-control-allow-origin')
-  assertEquals(corsHeader, 'https://pixiv.pictures')
+    const corsHeader = res.headers.get('access-control-allow-origin')
+    assertEquals(corsHeader, 'https://pixiv.pictures')
+  } finally {
+    if (prev === undefined) Deno.env.delete('ACCEPT_DOMAINS')
+    else Deno.env.set('ACCEPT_DOMAINS', prev)
+  }
 })
 
 Deno.test('API Routes - API documentation endpoints', async () => {

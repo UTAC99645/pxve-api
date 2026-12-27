@@ -209,7 +209,25 @@ export async function computeTransactionId(
 
 // ==== request-side (Task 3) ====
 const MIGRATION_URL_REGEX =
-  /(http(?:s)?:\/\/(?:www\.)?(?:twitter|x){1}\.com(\/x)?\/migrate([\/?])?tok=[a-zA-Z0-9%\-_]+)+/
+  /(https:\/\/(?:www\.)?(?:twitter|x){1}\.com(\/x)?\/migrate([\/?])?tok=[a-zA-Z0-9%\-_]+)+/
+const X_ALLOWED_HOSTS = new Set(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'abs.twimg.com'])
+
+/**
+ * Only allow requests to X / Twitter hosts. Session cookies must never be sent
+ * to an arbitrary host (e.g. via a poisoned redirect or page-supplied URL).
+ */
+export function assertAllowedXUrl(input: string): URL {
+  let url: URL
+  try {
+    url = new URL(input)
+  } catch {
+    throw new Error('Invalid X URL')
+  }
+  if (url.protocol !== 'https:' || !X_ALLOWED_HOSTS.has(url.hostname.toLowerCase())) {
+    throw new Error(`Blocked X URL: ${url.hostname}`)
+  }
+  return url
+}
 const ON_DEMAND_CHUNK_REGEX = /,(\d+):["']ondemand\.s["']/ // fork two-step: name map
 const ON_DEMAND_INLINE_REGEX = /["']ondemand\.s["']\s*:\s*["']([\w-]*)["']/ // twitscraper fallback: inline map
 // 与 fork transaction.py L24-25 逐字对应：外层 (…)+ 组 + 内层索引组，下方读取 match[2]
@@ -284,8 +302,19 @@ export class XClientTransaction {
     return headers
   }
 
+  /** Fetch an X host with credentials; never follow redirects off-host. */
+  private async xFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    assertAllowedXUrl(url)
+    const res = await this.fetchImpl(url, { ...init, redirect: 'manual' })
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {})
+      throw new Error(`Unexpected redirect from ${new URL(url).hostname}`)
+    }
+    return res
+  }
+
   async init(): Promise<void> {
-    const res = await this.fetchImpl(`https://${DOMAIN}`, { headers: this.ctHeaders() })
+    const res = await this.xFetch(`https://${DOMAIN}`, { headers: this.ctHeaders() })
     const html = await this.handleMigration(await res.text())
     const $ = load(html)
     const key = $('meta[name="twitter-site-verification"]').attr('content')
@@ -293,7 +322,7 @@ export class XClientTransaction {
     this.key = key
     const ondemandUrl = findOndemandUrl(html)
     if (!ondemandUrl) throw new Error("Couldn't get KEY_BYTE indices")
-    const js = await (await this.fetchImpl(ondemandUrl, { headers: this.ctHeaders() })).text()
+    const js = await (await this.xFetch(ondemandUrl, { headers: this.ctHeaders() })).text()
     const { rowIndex, keyByteIndices } = parseKeyByteIndices(js)
     this.animationKey = getAnimationKey(b64Decode(key), $, rowIndex, keyByteIndices)
   }
@@ -304,7 +333,7 @@ export class XClientTransaction {
     const refresh = load(html)('meta[http-equiv="refresh"]').toString()
     const match = MIGRATION_URL_REGEX.exec(refresh) ?? MIGRATION_URL_REGEX.exec(html)
     let pageHtml = html
-    if (match) pageHtml = await (await this.fetchImpl(match[0], { headers: this.ctHeaders() })).text()
+    if (match) pageHtml = await (await this.xFetch(match[0], { headers: this.ctHeaders() })).text()
     const $ = load(pageHtml)
     const form = $("form[name='f']").length ? $("form[name='f']") : $(`form[action='${formAction}']`)
     if (form.length) {
@@ -326,7 +355,7 @@ export class XClientTransaction {
         if (name) payload[name] = $(el).attr('value') ?? ''
       })
       pageHtml = await (
-        await this.fetchImpl(`${actionUrl.href.replace(/\/$/, '')}/?mx=2`, {
+        await this.xFetch(`${actionUrl.href.replace(/\/$/, '')}/?mx=2`, {
           method: 'POST',
           headers: { ...this.ctHeaders(), 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams(payload).toString(),

@@ -391,7 +391,13 @@ export const cache = (options: {
             })
           )
         }
-        return new Response(response.body, response)
+        const hitHeaders = new Headers(response.headers)
+        hitHeaders.set('X-Cache', 'HIT')
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: hitHeaders,
+        })
       }
 
       // Delete expired or bypassed entry
@@ -410,6 +416,12 @@ export const cache = (options: {
       return
     }
 
+    // Authenticated / credential-bearing responses must never enter the shared cache.
+    if (shouldBypass) {
+      c.header('X-Cache', 'BYPASS')
+      return
+    }
+
     addHeader(c)
 
     if (shouldSkipCache(c.res) || c.get('bypassCache') === true) {
@@ -417,7 +429,7 @@ export const cache = (options: {
       return
     }
 
-    c.header('X-Cache', shouldBypass ? 'BYPASS' : response ? 'EXPIRED' : 'MISS')
+    c.header('X-Cache', response ? 'EXPIRED' : 'MISS')
 
     const res = c.res.clone()
 

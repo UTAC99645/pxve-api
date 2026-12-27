@@ -86,10 +86,15 @@ docker run -d -p 3021:3021 --env-file .env pxve-api
 
 ### 安全配置
 
-| 环境变量         | 说明                           |
-| ---------------- | ------------------------------ |
-| `ACCEPT_DOMAINS` | 请求来源域名白名单（逗号分隔） |
-| `UA_BLACKLIST`   | User-Agent 黑名单（逗号分隔）  |
+| 环境变量                         | 说明                                                                                                                 | 默认值 |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------ |
+| `ACCEPT_DOMAINS`                 | 请求来源域名白名单（逗号分隔）；留空时仅允许同源请求                                                                | 空     |
+| `CORS_ALLOW_ALL`                 | 设为 `1` 时显式允许任意跨域来源（危险，会反射任意 Origin）                                                           | `0`    |
+| `UA_BLACKLIST`                   | User-Agent 黑名单（逗号分隔）                                                                                        | -      |
+| `API_TOKEN`                      | 网关访问令牌；设置后除文档外所有接口需携带 `Authorization: Bearer <Token>` 或 `X-Api-Token`                          | 无     |
+| `ALLOW_PUBLIC_SHARED_CREDENTIALS` | 是否允许未认证请求使用服务端共享凭证；默认 `0`（拒绝，需配置 `API_TOKEN` 或显式设为 `1`）                            | `0`    |
+
+> 安全默认值：只要服务端配置了 `PIXIV_COOKIE`、`PIXIV_ACCOUNT_TOKEN`、`SAUCENAO_API_KEY`、`SILICONClOUD_APT_KEY`、`X_MEDIA_COOKIES` 或 Gelbooru 凭证之一，使用这些凭证的接口在未设置 `API_TOKEN` 时会拒绝匿名请求（返回 403），除非显式设置 `ALLOW_PUBLIC_SHARED_CREDENTIALS=1`。
 
 ### Pixiv 配置
 
@@ -108,6 +113,8 @@ docker run -d -p 3021:3021 --env-file .env pxve-api
 | `HIBIAPI_BASE`         | 备用 HibiAPI 服务域名 | API 转发 |
 | `SAUCENAO_API_KEY`     | SauceNAO API Key      | 以图搜图 |
 | `SILICONClOUD_APT_KEY` | 硅基流动 API Key      | 小说翻译 |
+| `GELBOORU_API_KEY` / `GELBOORU_USER_ID` | Gelbooru API 凭证 | PID 恢复（未配置时跳过该来源） |
+| `YOUDAO_SECRET_KEY` / `YOUDAO_AES_KEY` / `YOUDAO_AES_IV` | 有道翻译 Web 签名/解密密钥 | 小说翻译 `srv=yd`（未配置时报错） |
 
 ### X Cookie 来源
 
@@ -138,7 +145,9 @@ X_MEDIA_COOKIES='{"auth_token":"xxxx","ct0":"yyyy"}'
 ### CORS 说明
 
 - CORS 域名匹配（`ACCEPT_DOMAINS`）使用**精确匹配**，若需允许子域（如 `*.pxve.cc`），请配置为 `*.pxve.cc`
+- `ACCEPT_DOMAINS` 留空时默认**仅允许同源**，不再反射任意 Origin；如确实需要放开所有来源可设置 `CORS_ALLOW_ALL=1`（危险）
 - 非浏览器客户端（如 curl）不发送 `Origin`/`Referer` 头，可能收到 403 响应——这是预期行为
+- 所有用户可控 URL 的上游连接都经过本地固定 IP 出站代理：DNS 校验后直接连接校验过的 IP，消除 DNS rebinding 时间窗
 
 ## 📚 API 文档
 

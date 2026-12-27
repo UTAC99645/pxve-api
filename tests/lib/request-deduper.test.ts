@@ -325,3 +325,27 @@ Deno.test('RequestDeduper - cleans up completed requests', async () => {
   const response = await deduper.run(url, mockRequest)
   assertEquals(await response.text(), 'success')
 })
+
+Deno.test('isDedupableRequest - credential-bearing requests are never deduplicated', async () => {
+  const { isDedupableRequest } = await import('../../src/lib/request-deduper.ts')
+  assertEquals(isDedupableRequest(new Request('https://api.example.com/a')), true)
+  assertEquals(isDedupableRequest(new Request('https://api.example.com/a', { method: 'POST' })), false)
+  assertEquals(
+    isDedupableRequest(new Request('https://api.example.com/a', { headers: { authorization: 'Bearer x' } })),
+    false
+  )
+  assertEquals(
+    isDedupableRequest(new Request('https://api.example.com/a', { headers: { 'x-api-token': 'secret' } })),
+    false
+  )
+  assertEquals(
+    isDedupableRequest(new Request('https://api.example.com/a', { headers: { 'x-auth': 'PHPSESSID=1' } })),
+    false
+  )
+  assertEquals(
+    isDedupableRequest(new Request('https://api.example.com/a', { headers: { cookie: 'a=b' } })),
+    false
+  )
+  assertEquals(isDedupableRequest(new Request('https://api.example.com/a?api_key=secret')), false)
+  assertEquals(isDedupableRequest(new Request('https://api.example.com/a?q=public')), true)
+})

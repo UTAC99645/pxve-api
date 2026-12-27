@@ -74,9 +74,13 @@ Deno.test('isAllowedOrigin - multiple domains', () => {
   assertEquals(isAllowedOrigin('https://evil.com'), false)
 })
 
-Deno.test('isAllowedOrigin - empty ACCEPT_DOMAINS falls back to allow all', () => {
+Deno.test('isAllowedOrigin - empty ACCEPT_DOMAINS defaults to same-origin only', () => {
   Deno.env.set('ACCEPT_DOMAINS', '')
-  assertEquals(isAllowedOrigin('https://anything.example.com'), true)
+  Deno.env.delete('CORS_ALLOW_ALL')
+  assertEquals(isAllowedOrigin('https://anything.example.com'), false)
+  assertEquals(isAllowedOrigin('https://api.example.com', 'api.example.com'), true)
+  assertEquals(isAllowedOrigin('https://evil.example', 'api.example.com'), false)
+  assertEquals(isAllowedOrigin('not-a-url', 'api.example.com'), false)
 })
 
 Deno.test('isAllowedOrigin - invalid origin returns false', () => {

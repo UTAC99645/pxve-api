@@ -1,13 +1,11 @@
 import CryptoJS from 'crypto-js'
-import { UA_HEADER } from '@lib/const.ts'
+import { getYoudaoCredentials, UA_HEADER } from '@lib/const.ts'
 
-const SECRET_KEY = 'SRz6r3IGA6lj9i5zW0OYqgVZOtLDQe3E'
-const AES_KEY = 'ydsecret://query/key/B*RGygVywfNBwpmBaZg*WT7SIOUP2T0C9WHMZN39j^DAdaZhAnxvGcCY6VYFwnHl'
-const AES_IV = 'ydsecret://query/iv/C@lZe2YzHtZ2CYgaXKSVfsb7Y4QWHjITPPZ0nQp87fBeJ!Iv6v^6fvi2WN@bYpJ4'
+type YoudaoCredentials = { secretKey: string; aesKey: string; aesIv: string }
 
-function decryptResult(result: string) {
-  const key = CryptoJS.MD5(AES_KEY)
-  const iv = CryptoJS.MD5(AES_IV)
+function decryptResult(result: string, creds: YoudaoCredentials) {
+  const key = CryptoJS.MD5(creds.aesKey)
+  const iv = CryptoJS.MD5(creds.aesIv)
   const cipher = CryptoJS.enc.Base64.parse(result.replace(/-/g, '+').replace(/_/g, '/')).toString(CryptoJS.enc.Base64)
 
   const decrypted = CryptoJS.AES.decrypt(cipher, key, {
@@ -21,11 +19,17 @@ function decryptResult(result: string) {
 }
 
 export async function translate(text: string, from = 'ja', to = 'zh-CHS') {
+  const creds = getYoudaoCredentials()
+  if (!creds) {
+    throw new Error(
+      'Youdao translation is not configured: set YOUDAO_SECRET_KEY, YOUDAO_AES_KEY and YOUDAO_AES_IV'
+    )
+  }
   const url = 'https://dict.youdao.com/webtranslate'
 
   const mysticTime = Date.now().toString()
 
-  const sign = CryptoJS.MD5(`client=fanyideskweb&mysticTime=${mysticTime}&product=webfanyi&key=${SECRET_KEY}`).toString(
+  const sign = CryptoJS.MD5(`client=fanyideskweb&mysticTime=${mysticTime}&product=webfanyi&key=${creds.secretKey}`).toString(
     CryptoJS.enc.Hex
   )
 
@@ -46,6 +50,7 @@ export async function translate(text: string, from = 'ja', to = 'zh-CHS') {
 
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'manual',
     body: `i=${encodeURIComponent(
       text
     )}&from=${from}&to=${to}&useTerm=false&domain=0&dictResult=true&keyid=webfanyi&sign=${sign}&client=fanyideskweb&product=webfanyi&appVersion=1.0.0&vendor=web&pointParam=client%2CmysticTime%2Cproduct&mysticTime=${mysticTime}&keyfrom=fanyi.web&mid=1&screen=1&model=1&network=wifi&abtest=0&yduuid=abcdefg`,
@@ -57,7 +62,7 @@ export async function translate(text: string, from = 'ja', to = 'zh-CHS') {
 
   if (res.ok) {
     const result = await res.text()
-    const json = decryptResult(result)
+    const json = decryptResult(result, creds)
     if (json.translateResult) {
       return json.translateResult.map((e: any[]) =>
         e.map((it: any) => ({

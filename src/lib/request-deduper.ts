@@ -2,6 +2,29 @@ import { sanitizeError, sanitizeUrl } from '@lib/sanitize.ts'
 
 const DEDUPER_MAX = Number(Deno.env.get('DEDUPER_MAX') ?? 500)
 const DEDUP_BODY_MAX = Number(Deno.env.get('DEDUP_BODY_MAX') ?? 5 * 1024 * 1024)
+const SENSITIVE_QUERY_RE =
+  /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|PHPSESSID|ct0|key|secret|password)=/i
+
+/**
+ * Only deduplicate plain anonymous GET requests. Requests carrying any
+ * credential (gateway token, upstream token, cookies, CSRF) or sensitive query
+ * parameters must be handled individually so one caller's authenticated
+ * response can never be shared with another caller.
+ */
+export function isDedupableRequest(req: Request): boolean {
+  if (req.method.toUpperCase() !== 'GET') return false
+  if (
+    req.headers.get('authorization') ||
+    req.headers.get('x-api-token') ||
+    req.headers.get('x-auth') ||
+    req.headers.get('x-csrf-token') ||
+    req.headers.get('cookie')
+  ) {
+    return false
+  }
+  if (SENSITIVE_QUERY_RE.test(req.url)) return false
+  return true
+}
 
 type Buffered = { init: ResponseInit; buf: Uint8Array }
 
@@ -62,6 +85,12 @@ export class RequestDeduper {
       promise = (async (): Promise<Buffered | null> => {
         try {
           const res = await fn()
+          // Never share responses that set cookies or are marked private.
+          const cacheControl = res.headers.get('cache-control') ?? ''
+          if (res.headers.has('set-cookie') || /(?:^|,\s*)(?:private|no-(?:store|cache))(?:\s*(?:=|,|$))/i.test(cacheControl)) {
+            await res.body?.cancel().catch(() => {})
+            return null
+          }
           const buf = await readCapped(res, this.maxBodyBytes)
           if (buf === null) return null
           return {

@@ -1,6 +1,7 @@
 import { proxy } from 'hono/proxy'
 import { GET_API_TOKEN, MAX_DOWNLOAD_BYTES, PIXIV_COOKIE } from '@lib/const.ts'
-import { assertSafeUrl } from '@lib/ssrf-guard.ts'
+import { requestMayUseServerCredentials } from '@lib/gateway-auth.ts'
+import { assertSafeUrl, getPinnedHttpClient } from '@lib/ssrf-guard.ts'
 
 export async function commonProxy(req: Request) {
   const url = new URL(req.url)
@@ -74,14 +75,23 @@ export async function commonProxy(req: Request) {
     req.method.toUpperCase() == 'GET' &&
     reqUrl.hostname == 'www.pixiv.net' &&
     !reqUrl.search.includes('_anon=1') &&
-    PIXIV_COOKIE
+    PIXIV_COOKIE &&
+    requestMayUseServerCredentials(req)
   ) {
     reqHeaders.set('cookie', PIXIV_COOKIE)
   }
 
   // `redirect: 'manual'` — never follow upstream redirects server-side
   // (otherwise an allowed public URL could 302 to 127.0.0.1 / metadata IP).
-  const resp = await proxy(new Request(reqUrl, req), { headers: reqHeaders, redirect: 'manual' })
+  // `customFetch` routes the connection through the pinned egress proxy so the
+  // socket always connects to the IP that passed SSRF validation (no DNS
+  // rebinding window).
+  const pinnedClient = getPinnedHttpClient()
+  const resp = await proxy(new Request(reqUrl, req), {
+    headers: reqHeaders,
+    redirect: 'manual',
+    customFetch: (request: Request) => fetch(request, { client: pinnedClient }),
+  })
 
   const contentLength = resp.headers.get('content-length')
   if (contentLength) {

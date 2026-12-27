@@ -209,6 +209,10 @@ route.get(
 - `MAX_DOWNLOAD_BYTES` — download size limit in bytes (default: 52428800 / 50MB)
 - `UGOIRA_MAX_ZIP_BYTES` — ugoira ZIP size limit in bytes (default: 52428800 / 50MB)
 - `API_TOKEN` — API access token; when set, all paths except the `/docs` / `/swagger` whitelist require it, sent as `Authorization: Bearer <API_TOKEN>` or via the dedicated `X-Api-Token` header. The latter exists so routes that forward `Authorization` upstream (e.g. the `/pixiv-app-api/*`, `/pixiv-oauth/*` proxy carrying the user's Pixiv access token) can still authenticate against the gateway without colliding on the same header; `X-Api-Token` is consumed by the gateway and never forwarded upstream
+- `ALLOW_PUBLIC_SHARED_CREDENTIALS` — allow unauthenticated callers to consume server-side shared credentials (default: `0`; only `1` when explicitly opted in). With `API_TOKEN` set, only authenticated callers may use shared credentials
+- `CORS_ALLOW_ALL` — set to `1` to explicitly allow every cross-origin Origin (default: cross-origin denied when `ACCEPT_DOMAINS` is empty; same-origin is always allowed)
+- `GELBOORU_API_KEY` / `GELBOORU_USER_ID` — Gelbooru API credentials for PID recovery (must be configured via env; source skipped when missing)
+- `YOUDAO_SECRET_KEY` / `YOUDAO_AES_KEY` / `YOUDAO_AES_IV` — Youdao web-translate keys for `srv=yd` (must be configured via env; errors when missing)
 
 #### Usage Pattern
 

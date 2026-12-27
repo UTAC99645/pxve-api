@@ -1,4 +1,4 @@
-import { UA_HEADER } from '@lib/const.ts'
+import { getGelbooruCredentials, UA_HEADER } from '@lib/const.ts'
 
 export async function recoverPidImage(id: string) {
   let body: string | null = null
@@ -53,10 +53,19 @@ async function queryDanbooru2(id: string) {
 }
 
 async function queryGelbooru(id: string) {
-  const res = await fetch(
-    `https://gelbooru.com/index.php?page=dapi&s=post&q=index&json=1&tags=source:*pximg*/${id}_*&limit=42&api_key=c306a5981d1e0c50518df27dbbebcf027ca4763db6d24fd1b60021d43c6c76d7&user_id=1045457`,
-    config
-  )
+  const creds = getGelbooruCredentials()
+  if (!creds) return null
+  const params = new URLSearchParams({
+    page: 'dapi',
+    s: 'post',
+    q: 'index',
+    json: '1',
+    tags: `source:*pximg*/${id}_*`,
+    limit: '42',
+    api_key: creds.apiKey,
+    user_id: creds.userId,
+  })
+  const res = await fetch(`https://gelbooru.com/index.php?${params.toString()}`, config)
   if (!res.ok) return null
   const json = await res.json()
   if (!json?.post?.length) return null

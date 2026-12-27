@@ -52,16 +52,47 @@ Deno.test('API Integration - 404 for unknown routes', async () => {
 })
 
 Deno.test('API Integration - CORS headers', async () => {
-  const req = createMockRequest('https://localhost:3021/', {
-    method: 'OPTIONS',
-    headers: {
-      'Origin': 'https://pixiv.pictures',
-      'Access-Control-Request-Method': 'GET',
-      'user-agent': BROWSER_UA,
-    },
-  })
-  const res = await app.fetch(req)
+  const prev = Deno.env.get('ACCEPT_DOMAINS')
+  Deno.env.set('ACCEPT_DOMAINS', 'pixiv.pictures')
+  try {
+    const req = createMockRequest('https://localhost:3021/', {
+      method: 'OPTIONS',
+      headers: {
+        'Origin': 'https://pixiv.pictures',
+        'Access-Control-Request-Method': 'GET',
+        'user-agent': BROWSER_UA,
+      },
+    })
+    const res = await app.fetch(req)
 
-  assertEquals(res.status, 204)
-  assertEquals(res.headers.get('access-control-allow-origin'), 'https://pixiv.pictures')
+    assertEquals(res.status, 204)
+    assertEquals(res.headers.get('access-control-allow-origin'), 'https://pixiv.pictures')
+  } finally {
+    if (prev === undefined) Deno.env.delete('ACCEPT_DOMAINS')
+    else Deno.env.set('ACCEPT_DOMAINS', prev)
+  }
+})
+
+Deno.test('API Integration - cross-origin CORS is denied by default when ACCEPT_DOMAINS is empty', async () => {
+  const prev = Deno.env.get('ACCEPT_DOMAINS')
+  const prevAllowAll = Deno.env.get('CORS_ALLOW_ALL')
+  Deno.env.delete('ACCEPT_DOMAINS')
+  Deno.env.delete('CORS_ALLOW_ALL')
+  try {
+    const req = createMockRequest('https://localhost:3021/', {
+      method: 'OPTIONS',
+      headers: {
+        'Origin': 'https://evil.example',
+        'Access-Control-Request-Method': 'GET',
+        'user-agent': BROWSER_UA,
+      },
+    })
+    const res = await app.fetch(req)
+    assertEquals(res.headers.get('access-control-allow-origin'), null)
+  } finally {
+    if (prev === undefined) Deno.env.delete('ACCEPT_DOMAINS')
+    else Deno.env.set('ACCEPT_DOMAINS', prev)
+    if (prevAllowAll === undefined) Deno.env.delete('CORS_ALLOW_ALL')
+    else Deno.env.set('CORS_ALLOW_ALL', prevAllowAll)
+  }
 })

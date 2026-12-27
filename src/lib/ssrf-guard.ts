@@ -203,19 +203,22 @@ function isPrivateIPLiteral(host: string): boolean {
   return false
 }
 
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+}
+
 /**
  * Check if a hostname (possibly bracketed IPv6 like "[::1]") is a private/reserved address.
  * Handles IPv4 private/reserved ranges, IPv6 loopback/unique-local/link-local,
  * IPv4-mapped, IPv4-compatible, NAT64 and 6to4 embedded IPv4 addresses.
  */
 function isPrivateHost(hostname: string): boolean {
-  const h = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
-  return isPrivateIPLiteral(h)
+  return isPrivateIPLiteral(stripIpv6Brackets(hostname))
 }
 
 /** Check if an IP address string is private/reserved. Exported for tests. */
 export function isPrivateIp(ip: string): boolean {
-  return isPrivateIPLiteral(ip)
+  return isPrivateIPLiteral(stripIpv6Brackets(ip))
 }
 
 /** Exported for tests. */
@@ -228,7 +231,7 @@ export function isPrivateHostname(hostname: string): boolean {
  * Covers IPv4 dotted-quad and bracketed IPv6.
  */
 function isLiteralIp(hostname: string): boolean {
-  const h = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+  const h = stripIpv6Brackets(hostname)
   // IPv4: four decimal groups
   if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true
   // IPv6: contains colon
@@ -276,70 +279,348 @@ async function resolveAndCheck(hostname: string): Promise<string[]> {
   }
 }
 
-export async function assertSafeUrl(input: string, opts?: { allowPrivate?: boolean }): Promise<URL> {
-  const u = new URL(input)
-  const allowPrivate = opts?.allowPrivate === true || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
-  if (!['http:', 'https:'].includes(u.protocol)) {
-    throw new Error(`blocked protocol: ${u.protocol}`)
+function effectiveAllowPrivate(opts?: { allowPrivate?: boolean }): boolean {
+  return opts?.allowPrivate === true || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
+}
+
+/**
+ * Validate hostname policies (literal IP ranges, metadata, allow/block lists,
+ * IP-echo list) and resolve DNS. Returns the validated IP addresses that a
+ * connection MUST be pinned to. All returned addresses are safe to connect to
+ * at the moment of resolution.
+ */
+export async function assertSafeHost(hostname: string, opts?: { allowPrivate?: boolean }): Promise<string[]> {
+  const allowPrivate = effectiveAllowPrivate(opts)
+  const host = hostname.toLowerCase()
+  const bareHost = stripIpv6Brackets(host)
+
+  if (!allowPrivate && isPrivateHost(host)) {
+    throw new Error(`blocked private: ${hostname}`)
   }
-  if (!allowPrivate && isPrivateHost(u.hostname)) {
-    throw new Error(`blocked private: ${u.hostname}`)
-  }
-  if (METADATA_HOSTS.includes(u.hostname)) {
+  if (METADATA_HOSTS.includes(bareHost)) {
     throw new Error('blocked metadata')
   }
   const allow = Deno.env
     .get('PROXY_ALLOW_DOMAINS')
     ?.split(',')
-    .map(s => s.trim())
+    .map(s => s.trim().toLowerCase())
     .filter(Boolean)
   if (allow?.length) {
-    const ok = allow.some(d => (d.startsWith('*.') ? u.hostname.endsWith(d.slice(1)) : u.hostname === d))
-    if (!ok) throw new Error(`blocked allowlist: ${u.hostname}`)
+    const ok = allow.some(d => (d.startsWith('*.') ? host.endsWith(d.slice(1)) : host === d))
+    if (!ok) throw new Error(`blocked allowlist: ${hostname}`)
   }
   const block =
     Deno.env
       .get('PROXY_BLOCK_DOMAINS')
       ?.split(',')
-      .map(s => s.trim())
+      .map(s => s.trim().toLowerCase())
       .filter(Boolean) ?? []
-  if (block.some(d => (d.startsWith('*.') ? u.hostname.endsWith(d.slice(1)) : u.hostname === d))) {
-    throw new Error(`blocked domain: ${u.hostname}`)
+  if (block.some(d => (d.startsWith('*.') ? host.endsWith(d.slice(1)) : host === d))) {
+    throw new Error(`blocked domain: ${hostname}`)
   }
 
   // Built-in IP-echo blocklist (see IP_ECHO_BLOCKLIST) — applies to every
   // assertSafeUrl caller so variant paths like /api/webp/ are covered too.
-  if (Deno.env.get('PROXY_ALLOW_IP_ECHO') != '1' && isIpEchoHost(u.hostname)) {
-    throw new Error(`blocked ip-echo domain: ${u.hostname}`)
+  if (Deno.env.get('PROXY_ALLOW_IP_ECHO') != '1' && isIpEchoHost(host)) {
+    throw new Error(`blocked ip-echo domain: ${hostname}`)
+  }
+
+  if (isLiteralIp(bareHost)) {
+    return [bareHost]
   }
 
   // DNS resolution check for non-literal-IP hostnames (nip.io bypass prevention)
-  if (!isLiteralIp(u.hostname)) {
-    const resolvedIps = await resolveAndCheck(u.hostname)
-    if (!allowPrivate) {
-      for (const ip of resolvedIps) {
-        if (isPrivateIp(ip)) {
-          throw new Error(`blocked resolved private: ${ip} (via ${u.hostname})`)
-        }
-      }
-    } else {
-      // Even when private targets are allowed, block cloud metadata endpoints.
-      for (const ip of resolvedIps) {
-        if (METADATA_HOSTS.includes(ip)) {
-          throw new Error(`blocked metadata: ${ip} (via ${u.hostname})`)
-        }
-      }
+  const resolvedIps = await resolveAndCheck(bareHost)
+  for (const ip of resolvedIps) {
+    if (METADATA_HOSTS.includes(ip)) {
+      throw new Error(`blocked metadata: ${ip} (via ${hostname})`)
+    }
+    if (!allowPrivate && isPrivateIp(ip)) {
+      throw new Error(`blocked resolved private: ${ip} (via ${hostname})`)
     }
   }
+  return resolvedIps
+}
 
+export async function assertSafeUrl(input: string, opts?: { allowPrivate?: boolean }): Promise<URL> {
+  const u = new URL(input)
+  if (!['http:', 'https:'].includes(u.protocol)) {
+    throw new Error(`blocked protocol: ${u.protocol}`)
+  }
+  await assertSafeHost(u.hostname, opts)
   return u
 }
 
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 
+// ---------------------------------------------------------------------------
+// Pinned egress proxy
+// ---------------------------------------------------------------------------
+//
+// `assertSafeUrl` resolves DNS, but a plain `fetch()` performs its own DNS
+// lookup afterwards — an attacker-controlled DNS server can answer with a
+// public IP during validation and a private IP (127.0.0.1, 169.254.169.254…)
+// when the socket is actually opened (DNS rebinding / TOCTOU).
+//
+// Deno's fetch client has no resolver callback, so we run a tiny local HTTP
+// proxy that resolves DNS itself, validates the addresses, and connects to the
+// exact IP it validated. fetch() is pointed at that proxy through
+// `Deno.createHttpClient`, keeping TLS/SNI/certificate checks end-to-end on the
+// original hostname while eliminating the rebinding window. One local proxy
+// (and client) is lazily created per policy (strict / allowPrivate).
+
+const EGRESS_MAX_HEADER_BYTES = 64 * 1024
+const EGRESS_HEADER_TIMEOUT_MS = 10_000
+const EGRESS_CONNECT_TIMEOUT_MS = 10_000
+
+interface EgressProxyState {
+  port: number
+  client: Deno.HttpClient
+}
+
+const egressProxies = new Map<boolean, EgressProxyState>()
+
+function byteIndexOfHeaderEnd(buf: Uint8Array): number {
+  for (let i = 0; i + 3 < buf.length; i++) {
+    if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) return i
+  }
+  return -1
+}
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (a.length === 0) return new Uint8Array(b)
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a, 0)
+  out.set(b, a.length)
+  return out
+}
+
+function startUnrefTimer(ms: number, cb: () => void): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(cb, ms)
+  Deno.unrefTimer(timer)
+  return timer
+}
+
+async function readEgressHead(conn: Deno.Conn): Promise<{ head: string; rest: Uint8Array }> {
+  let buf = new Uint8Array(0)
+  const tmp = new Uint8Array(8192)
+  const deadline = Date.now() + EGRESS_HEADER_TIMEOUT_MS
+  while (true) {
+    const end = byteIndexOfHeaderEnd(buf)
+    if (end !== -1) {
+      return {
+        head: new TextDecoder().decode(buf.subarray(0, end)),
+        rest: buf.subarray(end + 4),
+      }
+    }
+    if (buf.length > EGRESS_MAX_HEADER_BYTES) throw new Error('egress header too large')
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('egress header timeout')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const n = await new Promise<number | null>((resolve, reject) => {
+      timer = startUnrefTimer(remaining, () => resolve(null))
+      conn.read(tmp).then(resolve, reject)
+    })
+    if (timer !== undefined) clearTimeout(timer)
+    if (n === null) throw new Error('egress header timeout')
+    if (n <= 0) throw new Error('egress connection closed')
+    buf = concatBytes(buf, tmp.slice(0, n))
+  }
+}
+
+export function parseConnectAuthority(authority: string): { hostname: string; port: number } {
+  let host: string
+  let portText: string
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']')
+    if (close === -1 || authority[close + 1] !== ':') throw new Error('invalid CONNECT authority')
+    host = authority.slice(1, close)
+    portText = authority.slice(close + 2)
+  } else {
+    const colon = authority.lastIndexOf(':')
+    if (colon <= 0) throw new Error('invalid CONNECT authority')
+    host = authority.slice(0, colon)
+    portText = authority.slice(colon + 1)
+  }
+  const port = Number(portText)
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('invalid CONNECT authority')
+  }
+  return { hostname: host, port }
+}
+
+async function connectValidatedIp(ip: string, port: number): Promise<Deno.Conn> {
+  let settled = false
+  const attempt = Deno.connect({ hostname: ip, port }).then(conn => {
+    if (settled) {
+      try {
+        conn.close()
+      } catch {
+        // already closed
+      }
+    }
+    return conn
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const conn = await Promise.race([
+      attempt,
+      new Promise<never>((_, reject) => {
+        timer = startUnrefTimer(EGRESS_CONNECT_TIMEOUT_MS, () =>
+          reject(new Error('egress connect timeout'))
+        )
+      }),
+    ])
+    settled = true
+    return conn
+  } catch (err) {
+    settled = true
+    throw err
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+async function connectAnyValidatedIp(ips: string[], port: number): Promise<Deno.Conn> {
+  let lastError: unknown
+  for (const ip of ips) {
+    try {
+      return await connectValidatedIp(ip, port)
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('egress connect failed')
+}
+
+async function sendEgressError(conn: Deno.Conn, status: number, reason: string): Promise<void> {
+  try {
+    await conn.write(
+      new TextEncoder().encode(`HTTP/1.1 ${status} ${reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+    )
+  } catch {
+    // client already gone
+  }
+}
+
+async function relayConn(src: Deno.Conn, dst: Deno.Conn): Promise<void> {
+  try {
+    await src.readable.pipeTo(dst.writable, { preventClose: true })
+  } catch {
+    // closed / reset by either side
+  }
+  try {
+    await dst.closeWrite()
+  } catch {
+    // already closed
+  }
+}
+
+async function handleEgressConnection(conn: Deno.Conn, allowPrivate: boolean): Promise<void> {
+  let upstream: Deno.Conn | null = null
+  try {
+    const { head, rest } = await readEgressHead(conn)
+    const lines = head.split('\r\n')
+    const [method, target] = lines[0].split(' ')
+    if (!method || !target) {
+      await sendEgressError(conn, 400, 'Bad Request')
+      return
+    }
+
+    if (method === 'CONNECT') {
+      const { hostname, port } = parseConnectAuthority(target)
+      const ips = await assertSafeHost(hostname, { allowPrivate })
+      upstream = await connectAnyValidatedIp(ips, port)
+      await conn.write(new TextEncoder().encode('HTTP/1.1 200 Connection Established\r\n\r\n'))
+      if (rest.length) await upstream.write(rest)
+    } else {
+      if (!/^https?:\/\//i.test(target)) {
+        await sendEgressError(conn, 400, 'Bad Request')
+        return
+      }
+      const url = new URL(target)
+      if (url.protocol !== 'http:') {
+        await sendEgressError(conn, 400, 'Bad Request')
+        return
+      }
+      const ips = await assertSafeHost(url.hostname, { allowPrivate })
+      const port = url.port ? Number(url.port) : 80
+      upstream = await connectAnyValidatedIp(ips, port)
+
+      const forwarded: string[] = [`${method} ${url.pathname || '/'}${url.search} HTTP/1.1`]
+      for (const line of lines.slice(1)) {
+        const lower = line.toLowerCase()
+        if (lower.startsWith('proxy-connection:') || lower.startsWith('connection:') || line === '') continue
+        forwarded.push(line)
+      }
+      forwarded.push('Connection: close')
+      const payload = new TextEncoder().encode(forwarded.join('\r\n') + '\r\n\r\n')
+      await upstream.write(payload)
+      if (rest.length) await upstream.write(rest)
+    }
+
+    const up = upstream
+    await Promise.allSettled([relayConn(conn, up), relayConn(up, conn)])
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : ''
+    await sendEgressError(conn, msg.startsWith('blocked') ? 403 : 502, msg.startsWith('blocked') ? 'Forbidden' : 'Bad Gateway')
+  } finally {
+    try {
+      upstream?.close()
+    } catch {
+      // already closed
+    }
+    try {
+      conn.close()
+    } catch {
+      // already closed
+    }
+  }
+}
+
+function startEgressProxy(allowPrivate: boolean): EgressProxyState {
+  const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 })
+  listener.unref()
+  const port = (listener.addr as Deno.NetAddr).port
+  ;(async () => {
+    for await (const conn of listener) {
+      handleEgressConnection(conn, allowPrivate).catch(() => {
+        try {
+          conn.close()
+        } catch {
+          // already closed
+        }
+      })
+    }
+  })().catch(() => {
+    // listener closed
+  })
+  const client = Deno.createHttpClient({
+    proxy: { transport: 'http', url: `http://127.0.0.1:${port}` },
+    poolMaxIdlePerHost: 4,
+  })
+  return { port, client }
+}
+
+/**
+ * Return the shared Deno HTTP client whose connections are pinned to a
+ * validated DNS resolution (see pinned egress proxy above).
+ */
+export function getPinnedHttpClient(allowPrivate = false): Deno.HttpClient {
+  const policy = allowPrivate || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
+  let state = egressProxies.get(policy)
+  if (!state) {
+    state = startEgressProxy(policy)
+    egressProxies.set(policy, state)
+  }
+  return state.client
+}
+
 /**
  * Fetch a user-supplied URL safely:
  * - validates the initial URL and every redirect hop with `assertSafeUrl`
+ * - pins every connection to the validated DNS resolution via the local
+ *   egress proxy (closes the DNS rebinding TOCTOU window)
  * - uses `redirect: 'manual'` so the runtime never follows a redirect on its own
  *   (prevents 302 → 127.0.0.1 / metadata IP SSRF bypasses)
  */
@@ -348,15 +629,23 @@ export async function safeFetch(
   init: RequestInit = {},
   opts: { allowPrivate?: boolean; maxRedirects?: number } = {}
 ): Promise<Response> {
-  const allowPrivate = opts.allowPrivate === true || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
+  const allowPrivate = effectiveAllowPrivate(opts)
   let current = await assertSafeUrl(input instanceof URL ? input.href : input, { allowPrivate })
   let method = (init.method ?? 'GET').toUpperCase()
   let body: BodyInit | null | undefined = init.body
   const headers = new Headers(init.headers)
   const maxRedirects = opts.maxRedirects ?? 5
+  const client = getPinnedHttpClient(allowPrivate)
 
   for (let redirects = 0; ; redirects++) {
-    const res = await fetch(current, { ...init, method, body, headers, redirect: 'manual' })
+    const res = await fetch(current, {
+      ...init,
+      method,
+      body,
+      headers,
+      redirect: 'manual',
+      client,
+    } as RequestInit & { client: Deno.HttpClient })
     if (!REDIRECT_STATUSES.includes(res.status)) return res
 
     const location = res.headers.get('location')
@@ -388,7 +677,15 @@ export async function safeFetch(
       body = undefined
       headers.delete('content-type')
       headers.delete('content-length')
-    } else if (body != null && typeof body !== 'string' && !(body instanceof ArrayBuffer) && !(body instanceof Uint8Array) && !(body instanceof Blob) && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
+    } else if (
+      body != null &&
+      typeof body !== 'string' &&
+      !(body instanceof ArrayBuffer) &&
+      !(body instanceof Uint8Array) &&
+      !(body instanceof Blob) &&
+      !(body instanceof FormData) &&
+      !(body instanceof URLSearchParams)
+    ) {
       // ReadableStream / Request body cannot be replayed safely on 307/308.
       throw new Error('Cannot follow redirect with streamed request body')
     }
