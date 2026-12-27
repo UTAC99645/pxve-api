@@ -1,5 +1,5 @@
 import { MAX_DOWNLOAD_BYTES, UA_HEADER } from '@lib/const.ts'
-import { assertSafeUrl } from '@lib/ssrf-guard.ts'
+import { assertSafeUrl, safeFetch } from '@lib/ssrf-guard.ts'
 import { webpWorkerPool } from './worker/index.ts'
 
 export async function convertWebP(url: string) {
@@ -13,7 +13,7 @@ export async function convertWebP(url: string) {
   const height = imgUrl.searchParams.get('h')
   if (height) imgUrl.searchParams.delete('h')
 
-  const imgResp = await fetch(imgUrl, { headers: UA_HEADER })
+  const imgResp = await safeFetch(imgUrl, { headers: UA_HEADER })
   if (!imgResp.ok) throw new Error('Response not ok.')
 
   const contentLength = imgResp.headers.get('content-length')

@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert'
-import { assertSafeUrl } from '@lib/ssrf-guard.ts'
+import { assertSafeUrl, isPrivateHostname, isPrivateIp, safeFetch } from '@lib/ssrf-guard.ts'
 
 Deno.test('block private ip', async () => {
   await assertRejects(() => assertSafeUrl('http://192.168.1.1/foo'))
@@ -56,4 +56,75 @@ Deno.test('allow public', async () => {
 
 Deno.test('block non-http protocol', async () => {
   await assertRejects(() => assertSafeUrl('file:///etc/passwd'))
+})
+
+Deno.test('isPrivateIp blocks IPv4-mapped / NAT64 / 6to4 and reserved ranges from DNS results', () => {
+  for (const ip of [
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '::ffff:0:7f00:1',
+    '::ffff:192.168.1.1',
+    '::ffff:c0a8:101',
+    '::c0a8:101',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::',
+    '2002:c0a8:101::',
+    '127.0.0.1',
+    '10.0.0.1',
+    '100.64.0.1',
+    '169.254.169.254',
+    '172.16.0.1',
+    '192.168.0.1',
+    '0.0.0.0',
+    '224.0.0.1',
+    '255.255.255.255',
+    'fc00::1',
+    'fd00::1',
+    'fe80::1',
+    'ff02::1',
+  ]) {
+    assertEquals(isPrivateIp(ip), true, `${ip} should be private`)
+  }
+  for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1', '2001:4860:4860::8888', '::ffff:8.8.8.8']) {
+    assertEquals(isPrivateIp(ip), false, `${ip} should be public`)
+  }
+  assertEquals(isPrivateHostname('127.0.0.1'), true)
+  assertEquals(isPrivateHostname('[::ffff:127.0.0.1]'), true)
+  assertEquals(isPrivateHostname('example.com'), false)
+})
+
+Deno.test('safeFetch validates redirect targets and never follows to private/metadata hosts', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'http://127.0.0.1:3021/internal' },
+    })
+  }) as typeof fetch
+  try {
+    await assertRejects(() => safeFetch('https://example.com/redirect'), Error, 'blocked private')
+    assertEquals(calls, 1, 'redirect target must not be fetched')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+Deno.test('safeFetch rejects redirects to blocked ip-echo hosts', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'https://httpbin.org/ip' },
+    })
+  }) as typeof fetch
+  try {
+    await assertRejects(() => safeFetch('https://example.com/redirect'), Error, 'blocked ip-echo domain')
+    assertEquals(calls, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

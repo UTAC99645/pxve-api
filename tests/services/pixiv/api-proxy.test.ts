@@ -47,10 +47,14 @@ Deno.test('pixiv-api-proxy - routes /pixiv-oauth to oauth.secure.pixiv.net', asy
 
 Deno.test('pixiv-api-proxy - forwards auth headers', async () => {
   const originalFetch = globalThis.fetch
-  let capturedHeaders: Record<string, string> = {}
+  let capturedHeaders = new Headers()
 
-  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    capturedHeaders = (init?.headers as Record<string, string>) || {}
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    capturedHeaders = init?.headers
+      ? new Headers(init.headers)
+      : input instanceof Request
+        ? new Headers(input.headers)
+        : new Headers()
     return new Response('mock', { status: 200 })
   }
 
@@ -63,9 +67,9 @@ Deno.test('pixiv-api-proxy - forwards auth headers', async () => {
       },
     })
     await pixivApiProxy('https://example.com/pixiv-app-api/v1/user/me', req)
-    assertEquals(capturedHeaders['Authorization'], 'Bearer test-token')
-    assertEquals(capturedHeaders['X-Client-Time'], '2024-01-01T00:00:00Z')
-    assertEquals(capturedHeaders['X-Client-Hash'], 'abc123')
+    assertEquals(capturedHeaders.get('Authorization'), 'Bearer test-token')
+    assertEquals(capturedHeaders.get('X-Client-Time'), '2024-01-01T00:00:00Z')
+    assertEquals(capturedHeaders.get('X-Client-Hash'), 'abc123')
   } finally {
     globalThis.fetch = originalFetch
   }

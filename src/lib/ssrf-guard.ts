@@ -1,6 +1,3 @@
-const PRIVATE_RE =
-  /^(10\.|100\.(6[4-9]|[7-9]\d|1[0-2][0-7])\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|127\.|0\.0\.0\.0|169\.254\.)/
-
 const METADATA_HOSTS = ['169.254.169.254', 'metadata.google.internal', '100.100.100.200']
 
 /**
@@ -75,68 +72,155 @@ const DNS_TIMEOUT_MS = 2_000
 const dnsCache = new Map<string, { ips: string[]; expiresAt: number }>()
 const DNS_CACHE_MAX_SIZE = 1000
 
+function parseIPv4Bytes(ip: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip)
+  if (!m) return null
+  const parts = m.slice(1).map(Number)
+  if (parts.some(p => p > 255)) return null
+  return parts as [number, number, number, number]
+}
+
+function isPrivateIPv4Bytes(p: [number, number, number, number]): boolean {
+  const [a, b, c] = p
+  return (
+    a === 0 || // 0.0.0.0/8 "this network"
+    a === 10 || // 10.0.0.0/8 private
+    a === 127 || // 127.0.0.0/8 loopback
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local / metadata
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 private
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 IETF protocol assignments
+    (a === 192 && b === 0 && c === 2) || // 192.0.2.0/24 TEST-NET-1
+    (a === 192 && b === 88 && c === 99) || // 192.88.99.0/24 6to4 relay anycast
+    (a === 192 && b === 168) || // 192.168.0.0/16 private
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmarking
+    (a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // 203.0.113.0/24 TEST-NET-3
+    a >= 224 // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved, broadcast
+  )
+}
+
 /**
- * Check if a hostname (possibly bracketed IPv6 like "[::1]") is a private/reserved address.
- * Handles IPv4 private ranges, IPv6 loopback/unique-local/link-local, and IPv4-mapped IPv6.
+ * Parse an IPv6 address (with optional brackets / zone id / embedded IPv4)
+ * into 16 bytes. Returns null for invalid input.
  */
-function isPrivateHost(hostname: string): boolean {
-  // Strip brackets from IPv6 hostnames (Deno includes them in hostname)
-  const h = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+function parseIPv6Bytes(input: string): Uint8Array | null {
+  let s = input.trim().toLowerCase()
+  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1)
+  const zoneIdx = s.indexOf('%')
+  if (zoneIdx !== -1) s = s.slice(0, zoneIdx)
+  if (!s.includes(':')) return null
 
-  // IPv4 private ranges (existing)
-  if (PRIVATE_RE.test(h)) return true
-
-  // IPv6 check: must contain ':' to be IPv6
-  if (!h.includes(':')) return false
-
-  // ::1 loopback, :: unspecified
-  if (h === '::1' || h === '::') return true
-
-  // fc00::/7 — unique local addresses (fc00:: to fdff::)
-  if (/^fd/i.test(h) || /^fc/i.test(h)) return true
-
-  // fe80::/10 — link-local (fe80:: to febf::)
-  // First 10 bits: fe80 = 11111110 10000000, mask /10 = 11111111 11000000
-  // So valid range: fe80, fe81, ..., febf → fe[89ab][0-9a-f]
-  if (/^fe[89ab]/i.test(h)) return true
-
-  // ::ffff:0:0/96 — IPv4-mapped IPv6 addresses
-  // Deno normalizes to ::ffff:<hex1>:<hex2> (e.g., ::ffff:c0a8:101 for 192.168.1.1)
-  // Tolerate leading-zero hextets: ::ffff:0:c0a8:101, ::ffff:0:0:c0a8:101, etc.
-  const ffffMatch = h.match(/^::ffff:(?:0+:)*([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i)
-  if (ffffMatch) {
-    const high = parseInt(ffffMatch[1], 16)
-    const low = parseInt(ffffMatch[2], 16)
-    const ipv4 = `${(high >> 8) & 0xff}.${(high >> 0) & 0xff}.${(low >> 8) & 0xff}.${(low >> 0) & 0xff}`
-    return PRIVATE_RE.test(ipv4)
+  // Convert trailing embedded IPv4 (e.g. ::ffff:127.0.0.1) to two hex groups.
+  const lastColon = s.lastIndexOf(':')
+  const tail = s.slice(lastColon + 1)
+  if (tail.includes('.')) {
+    const v4 = parseIPv4Bytes(tail)
+    if (!v4) return null
+    const hex = `${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`
+    s = s.slice(0, lastColon + 1) + hex
   }
 
-  // Legacy IPv4-compatible IPv6: ::<hex1>:<hex2> (e.g., ::c0a8:101 = ::192.168.1.1)
-  // Treat same as IPv4-mapped — parse last two hextets as dotted-quad
-  const legacyMatch = h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i)
-  if (legacyMatch) {
-    const high = parseInt(legacyMatch[1], 16)
-    const low = parseInt(legacyMatch[2], 16)
-    const ipv4 = `${(high >> 8) & 0xff}.${(high >> 0) & 0xff}.${(low >> 8) & 0xff}.${(low >> 0) & 0xff}`
-    return PRIVATE_RE.test(ipv4)
+  const parseHalf = (half: string): number[] | null => {
+    if (half === '') return []
+    const parts = half.split(':')
+    if (parts.some(p => !/^[0-9a-f]{1,4}$/.test(p))) return null
+    return parts.map(p => parseInt(p, 16))
   }
+
+  const halves = s.split('::')
+  if (halves.length > 2) return null
+  let groups: number[]
+  if (halves.length === 2) {
+    const left = parseHalf(halves[0])
+    const right = parseHalf(halves[1])
+    if (!left || !right) return null
+    const missing = 8 - left.length - right.length
+    if (missing < 1) return null
+    groups = [...left, ...Array(missing).fill(0), ...right]
+  } else {
+    const parsed = parseHalf(s)
+    if (!parsed || parsed.length !== 8) return null
+    groups = parsed
+  }
+
+  const bytes = new Uint8Array(16)
+  groups.forEach((g, i) => {
+    bytes[i * 2] = g >> 8
+    bytes[i * 2 + 1] = g & 0xff
+  })
+  return bytes
+}
+
+function isPrivateIPv6Bytes(b: Uint8Array): boolean {
+  const prefixZero = (start: number, end: number) => b.slice(start, end).every(x => x === 0)
+
+  // ::/128 unspecified and ::1/128 loopback
+  if (prefixZero(0, 15) && (b[15] === 0 || b[15] === 1)) return true
+
+  // IPv4-mapped / non-canonical embedded IPv4 forms (::ffff:c0a8:101,
+  // ::ffff:0:c0a8:101, ::ffff:0:0:c0a8:101, ...): prefix zeros, one ffff
+  // hextet, optional zero hextets, then IPv4 in the final 32 bits.
+  for (let i = 0; i < 6; i++) {
+    if (b[i * 2] === 0xff && b[i * 2 + 1] === 0xff && prefixZero(0, i * 2) && prefixZero(i * 2 + 2, 12)) {
+      return isPrivateIPv4Bytes([b[12], b[13], b[14], b[15]])
+    }
+  }
+
+  // ::/96 deprecated IPv4-compatible addresses
+  if (prefixZero(0, 12)) return isPrivateIPv4Bytes([b[12], b[13], b[14], b[15]])
+
+  // 64:ff9b::/96 NAT64 — last 32 bits carry the IPv4 address
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && prefixZero(4, 12)) {
+    return isPrivateIPv4Bytes([b[12], b[13], b[14], b[15]])
+  }
+
+  // 2002::/16 6to4 — bits 16..47 carry the IPv4 address
+  if (b[0] === 0x20 && b[1] === 0x02) {
+    return isPrivateIPv4Bytes([b[2], b[3], b[4], b[5]])
+  }
+
+  // fc00::/7 unique local
+  if ((b[0] & 0xfe) === 0xfc) return true
+  // fe80::/10 link-local
+  if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true
+  // ff00::/8 multicast
+  if (b[0] === 0xff) return true
+
+  // 2001:db8::/32 documentation
+  if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return true
 
   return false
 }
 
-/** Check if an IP address string is private/reserved. */
-function isPrivateIp(ip: string): boolean {
-  if (PRIVATE_RE.test(ip)) return true
-  if (METADATA_HOSTS.includes(ip)) return true
-
-  // IPv6 private checks
-  if (ip.includes(':')) {
-    if (ip === '::1' || ip === '::') return true
-    if (/^fd/i.test(ip) || /^fc/i.test(ip)) return true
-    if (/^fe[89ab]/i.test(ip)) return true
+function isPrivateIPLiteral(host: string): boolean {
+  const v4 = parseIPv4Bytes(host)
+  if (v4) return isPrivateIPv4Bytes(v4)
+  if (host.includes(':')) {
+    const v6 = parseIPv6Bytes(host)
+    if (v6) return isPrivateIPv6Bytes(v6)
   }
-
   return false
+}
+
+/**
+ * Check if a hostname (possibly bracketed IPv6 like "[::1]") is a private/reserved address.
+ * Handles IPv4 private/reserved ranges, IPv6 loopback/unique-local/link-local,
+ * IPv4-mapped, IPv4-compatible, NAT64 and 6to4 embedded IPv4 addresses.
+ */
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+  return isPrivateIPLiteral(h)
+}
+
+/** Check if an IP address string is private/reserved. Exported for tests. */
+export function isPrivateIp(ip: string): boolean {
+  return isPrivateIPLiteral(ip)
+}
+
+/** Exported for tests. */
+export function isPrivateHostname(hostname: string): boolean {
+  return isPrivateHost(hostname)
 }
 
 /**
@@ -194,10 +278,11 @@ async function resolveAndCheck(hostname: string): Promise<string[]> {
 
 export async function assertSafeUrl(input: string, opts?: { allowPrivate?: boolean }): Promise<URL> {
   const u = new URL(input)
+  const allowPrivate = opts?.allowPrivate === true || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
   if (!['http:', 'https:'].includes(u.protocol)) {
     throw new Error(`blocked protocol: ${u.protocol}`)
   }
-  if (!opts?.allowPrivate && isPrivateHost(u.hostname)) {
+  if (!allowPrivate && isPrivateHost(u.hostname)) {
     throw new Error(`blocked private: ${u.hostname}`)
   }
   if (METADATA_HOSTS.includes(u.hostname)) {
@@ -225,20 +310,74 @@ export async function assertSafeUrl(input: string, opts?: { allowPrivate?: boole
   // Built-in IP-echo blocklist (see IP_ECHO_BLOCKLIST) — applies to every
   // assertSafeUrl caller so variant paths like /api/webp/ are covered too.
   if (Deno.env.get('PROXY_ALLOW_IP_ECHO') != '1' && isIpEchoHost(u.hostname)) {
-    throw new Error(`blocked bad request`)
+    throw new Error(`blocked ip-echo domain: ${u.hostname}`)
   }
 
   // DNS resolution check for non-literal-IP hostnames (nip.io bypass prevention)
   if (!isLiteralIp(u.hostname)) {
     const resolvedIps = await resolveAndCheck(u.hostname)
-    if (!opts?.allowPrivate) {
+    if (!allowPrivate) {
       for (const ip of resolvedIps) {
         if (isPrivateIp(ip)) {
           throw new Error(`blocked resolved private: ${ip} (via ${u.hostname})`)
+        }
+      }
+    } else {
+      // Even when private targets are allowed, block cloud metadata endpoints.
+      for (const ip of resolvedIps) {
+        if (METADATA_HOSTS.includes(ip)) {
+          throw new Error(`blocked metadata: ${ip} (via ${u.hostname})`)
         }
       }
     }
   }
 
   return u
+}
+
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+
+/**
+ * Fetch a user-supplied URL safely:
+ * - validates the initial URL and every redirect hop with `assertSafeUrl`
+ * - uses `redirect: 'manual'` so the runtime never follows a redirect on its own
+ *   (prevents 302 → 127.0.0.1 / metadata IP SSRF bypasses)
+ */
+export async function safeFetch(
+  input: string | URL,
+  init: RequestInit = {},
+  opts: { allowPrivate?: boolean; maxRedirects?: number } = {}
+): Promise<Response> {
+  const allowPrivate = opts.allowPrivate === true || Deno.env.get('PROXY_BLOCK_PRIVATE') === '0'
+  let current = await assertSafeUrl(input instanceof URL ? input.href : input, { allowPrivate })
+  let method = (init.method ?? 'GET').toUpperCase()
+  let body: BodyInit | null | undefined = init.body
+  const headers = new Headers(init.headers)
+  const maxRedirects = opts.maxRedirects ?? 5
+
+  for (let redirects = 0; ; redirects++) {
+    const res = await fetch(current, { ...init, method, body, headers, redirect: 'manual' })
+    if (!REDIRECT_STATUSES.includes(res.status)) return res
+
+    const location = res.headers.get('location')
+    if (!location) return res
+    await res.body?.cancel().catch(() => {})
+    if (redirects >= maxRedirects) {
+      throw new Error('Too many redirects')
+    }
+
+    const next = new URL(location, current)
+    current = await assertSafeUrl(next.href, { allowPrivate })
+
+    const rewriteToGet = res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')
+    if (rewriteToGet) {
+      method = 'GET'
+      body = undefined
+      headers.delete('content-type')
+      headers.delete('content-length')
+    } else if (body != null && typeof body !== 'string' && !(body instanceof ArrayBuffer) && !(body instanceof Uint8Array) && !(body instanceof Blob) && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
+      // ReadableStream / Request body cannot be replayed safely on 307/308.
+      throw new Error('Cannot follow redirect with streamed request body')
+    }
+  }
 }

@@ -4,9 +4,44 @@ import { parseCookie } from 'cookie'
 import { type CheerioAPI, load } from 'cheerio'
 import { PIXIV_COOKIE, UA_HEADER } from '@lib/const.ts'
 
+const PIXIV_ORIGIN = 'https://www.pixiv.net'
+
 export function objectToQueryString(queryParameters?: Record<string, any>) {
   if (!queryParameters) return ''
   return '?' + stringify(queryParameters, { arrayFormat: 'repeat' })
+}
+
+/** Reject ASCII control characters (NUL..US, DEL) that could break header/URL parsing. */
+export function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+/**
+ * Resolve a pixiv-relative path and guarantee it stays on www.pixiv.net.
+ *
+ * Rejects protocol-relative paths (`//evil.example/x.php`) which `new URL()`
+ * would otherwise resolve to an arbitrary host and leak `PIXIV_COOKIE` to.
+ */
+export function resolvePixivUrl(path: string): URL {
+  if (
+    typeof path !== 'string' ||
+    !path.startsWith('/') ||
+    path.startsWith('//') ||
+    path.includes('\\') ||
+    /%2f|%5c/i.test(path) ||
+    hasControlChars(path)
+  ) {
+    throw new Error('Invalid pixiv path')
+  }
+  const url = new URL(path, PIXIV_ORIGIN)
+  if (url.origin !== PIXIV_ORIGIN || url.username || url.password) {
+    throw new Error('Invalid pixiv path')
+  }
+  return url
 }
 
 export async function request({
@@ -26,16 +61,18 @@ export async function request({
   specHeaders?: Record<string, string>
   returnText?: boolean
 }) {
-  const url = new URL(path, 'https://www.pixiv.net')
+  const url = resolvePixivUrl(path)
   const cookies = parseCookie(headers.cookie || '')
 
+  // Copy so deleting `_anon` never mutates the caller's query object.
+  const queryParams = { ...(params || {}) }
   let isAnon = false
-  if (params?._anon === '1') {
+  if (queryParams._anon === '1') {
     isAnon = true
-    delete params._anon
+    delete queryParams._anon
   }
 
-  const reqUrl = url.href + objectToQueryString(params)
+  const reqUrl = url.href + objectToQueryString(queryParams)
   const config: Record<string, any> = {
     method,
     body: data,
@@ -59,7 +96,7 @@ export async function request({
     config.headers.cookie = headers['x-auth']
   } else if (cookies.PHPSESSID) {
     config.headers.cookie = headers.cookie
-  } else if (!isAnon && PIXIV_COOKIE) {
+  } else if (!isAnon && PIXIV_COOKIE && url.origin === PIXIV_ORIGIN) {
     config.headers.cookie = PIXIV_COOKIE
   }
 

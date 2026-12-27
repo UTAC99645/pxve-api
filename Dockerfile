@@ -1,4 +1,4 @@
-FROM denoland/deno:alpine
+FROM denoland/deno:alpine-2.9.10
 
 # The port that your application listens to.
 EXPOSE 3021

@@ -31,7 +31,7 @@ import CryptoJS from 'crypto-js'
 import qs from 'qs'
 import dayjs from 'dayjs'
 import { memdb } from '@lib/db-memory.ts'
-import { PIXIV_ACCOUNT_TOKEN, PIXIV_ACCOUNT_TOKEN_ALTS, PIXIV_API_HEADERS } from './const.ts'
+import { getPixivAccountToken, getPixivAccountTokenAlts, PIXIV_API_HEADERS } from './const.ts'
 
 const md5 = (s: string) => CryptoJS.MD5(s).toString()
 
@@ -68,12 +68,13 @@ async function callApi(url: string, options: Record<string, any> = {}) {
 const loginLock = new AwaitLock.default()
 
 class PixivApi {
-  token = PIXIV_ACCOUNT_TOKEN
+  token: string | undefined
   headers: Record<string, string>
   auth: Record<string, any> | null | undefined
   _expireTime = 0
 
   constructor(auth?: Record<string, any>) {
+    this.token = getPixivAccountToken()
     this.headers = { ...DEFAULT_HEADERS }
     if (auth) this.auth = auth
   }
@@ -129,14 +130,30 @@ class PixivApi {
     }
   }
 
+  private refreshTokenRing(): string[] {
+    const primary = getPixivAccountToken()
+    const alts = getPixivAccountTokenAlts()
+    return [...new Set([primary, ...alts].filter((t): t is string => Boolean(t)))]
+  }
+
   _currentTokenIndex = 0
   async switchRefreshToken() {
     console.log('[pixivApi.switchRefreshToken] current token index: ', this._currentTokenIndex)
-    this._currentTokenIndex += 1
-    if (this._currentTokenIndex >= PIXIV_ACCOUNT_TOKEN_ALTS.length) this._currentTokenIndex = 0
+    const ring = this.refreshTokenRing()
+    if (ring.length === 0) {
+      this._expireTime = 0
+      throw new Error('[pixivApi.switchRefreshToken] no refresh token configured')
+    }
+    // 主 token 与备用 token 一起轮换；无备用 token 时保持主 token 并强制刷新，
+    // 不能把 token 置空，否则后续请求会永久失败直到重启。
+    const currentIndex = this.token ? ring.indexOf(this.token) : -1
+    const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % ring.length
+    this._currentTokenIndex = nextIndex
+    this.token = ring[nextIndex]
+    // 清除该 token 对应的 access_token 缓存，确保真正用 refresh_token 换新票
+    memdb.set(`PXV_CLIENT_AUTH_${this.token?.slice(0, 8)}`, undefined)
+    this._expireTime = 0
     console.log('[pixivApi.switchRefreshToken] next token index: ', this._currentTokenIndex)
-    this.token = PIXIV_ACCOUNT_TOKEN_ALTS[this._currentTokenIndex]
-    this._expireTime = Date.now() / 1000
     await this._login()
   }
 

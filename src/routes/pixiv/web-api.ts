@@ -84,7 +84,8 @@ export const pixivWebApiRoute = new Hono().get(
     if (!apiFn) return c.notFound()
 
     const { args } = c.req.valid('query')
-    const funcArgs = args ? JSON.parse(decodeURIComponent(args)) : []
+    // Hono 已完成一次 URL 解码，这里直接 JSON.parse，避免对 `%` 等字符二次解码报 URIError
+    const funcArgs = args ? JSON.parse(args) : []
 
     const data = await apiFn(...funcArgs)
 

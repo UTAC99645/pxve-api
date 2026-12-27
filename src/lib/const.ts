@@ -16,6 +16,15 @@ export const MAX_DOWNLOAD_BYTES = Number(Deno.env.get('MAX_DOWNLOAD_BYTES') ?? 5
 export const PIXIV_COOKIE = Deno.env.get('PIXIV_COOKIE')?.trim()
 export const PIXIV_ACCOUNT_TOKEN = Deno.env.get('PIXIV_ACCOUNT_TOKEN')?.trim()
 export const PIXIV_ACCOUNT_TOKEN_ALTS = getCommaSplitVals(Deno.env.get('PIXIV_ACCOUNT_TOKEN_ALTS'))
+export const SAUCENAO_API_KEY = Deno.env.get('SAUCENAO_API_KEY')?.trim()
+
+/** 动态读取凭证，便于运行期/测试更新环境变量 */
+export const getPixivAccountToken = () => Deno.env.get('PIXIV_ACCOUNT_TOKEN')?.trim() ?? PIXIV_ACCOUNT_TOKEN
+export const getPixivAccountTokenAlts = () => {
+  const envAlts = getCommaSplitVals(Deno.env.get('PIXIV_ACCOUNT_TOKEN_ALTS'))
+  return envAlts.length ? envAlts : PIXIV_ACCOUNT_TOKEN_ALTS
+}
+export const getSaucenaoApiKey = () => Deno.env.get('SAUCENAO_API_KEY')?.trim() ?? SAUCENAO_API_KEY
 
 export const PIXIV_API_HEADERS = {
   'App-OS': 'Android',
@@ -31,5 +40,4 @@ export const UA_HEADER = {
 }
 
 export const HIBIAPI_BASE = Deno.env.get('HIBIAPI_BASE')?.trim()
-export const SAUCENAO_API_KEY = Deno.env.get('SAUCENAO_API_KEY')?.trim()
 export const SILICONClOUD_APT_KEY = Deno.env.get('SILICONClOUD_APT_KEY')?.trim()

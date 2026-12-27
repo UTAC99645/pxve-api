@@ -329,7 +329,7 @@ export const cache = (options: {
     const hasAuth = Boolean(
       c.req.header('authorization') || c.req.header('x-auth') || c.req.header('cookie')?.includes('PHPSESSID')
     )
-    key = `${key}&auth=${hasAuth ? '1' : '0'}`
+    key = `${key}${key.includes('?') ? '&' : '?'}auth=${hasAuth ? '1' : '0'}`
 
     const cacheName = typeof options.cacheName === 'function' ? await options.cacheName(c) : options.cacheName
     const cache = await caches.open(cacheName)

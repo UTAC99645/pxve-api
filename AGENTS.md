@@ -348,7 +348,7 @@ if (Deno.args.includes('--debug')) {
 
 ### Deployment Notes
 
-- **Runtime**: Deno 2.x
+- **Runtime**: Deno 2.9+ (verified with 2.9.10)
 - **Framework**: Hono with TypeScript
 - **Process management**: Use `deno task start` for production
 - **Port**: Default 3021, configurable via `PORT` environment variable

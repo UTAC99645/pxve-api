@@ -1,5 +1,9 @@
 import { assertEquals, assertExists } from '@std/assert'
-import { callPixivAction, pixivActionKeys, pixivActionMap } from '../../../src/services/pixiv/action.ts'
+
+// PixivApi reads credentials when instantiated at module load; set a dummy token
+// before importing so tests never depend on real credentials.
+Deno.env.set('PIXIV_ACCOUNT_TOKEN', 'test-refresh-token')
+const { callPixivAction, pixivActionKeys, pixivActionMap } = await import('../../../src/services/pixiv/action.ts')
 
 Deno.test('pixivActionMap - contains expected actions', () => {
   const expectedActions = [
@@ -76,7 +80,29 @@ Deno.test('callPixivAction - returns null for unknown action', async () => {
   assertEquals(result, null)
 })
 
-Deno.test('callPixivAction - returns null for action without validation', async () => {
-  const result = await callPixivAction('spotlights', {})
-  assertExists(result)
+Deno.test('callPixivAction - returns data for spotlights without hitting the network', async () => {
+  const originalFetch = globalThis.fetch
+  let requests = 0
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requests++
+    const url = input instanceof Request ? input.url : input.toString()
+    if (url.includes('/auth/token')) {
+      return new Response(
+        JSON.stringify({ response: { access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 } }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    return new Response(JSON.stringify({ spotlight_articles: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  try {
+    const result = await callPixivAction('spotlights', {})
+    assertExists(result)
+    assertEquals(requests >= 1, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

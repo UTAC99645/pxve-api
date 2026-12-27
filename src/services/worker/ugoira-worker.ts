@@ -1,7 +1,7 @@
 import { join } from '@std/path'
 import { ensureDir } from '@std/fs'
 import { UA_HEADER } from '@lib/const.ts'
-import { assertSafeUrl } from '@lib/ssrf-guard.ts'
+import { safeFetch } from '@lib/ssrf-guard.ts'
 import { pixivWebApi } from '../pixiv/web-api.ts'
 
 export const UGOIRA_MAX_ZIP_BYTES = Number(Deno.env.get('UGOIRA_MAX_ZIP_BYTES') ?? 52428800)
@@ -47,14 +47,16 @@ async function getMetadata(id: number) {
 }
 
 async function downloadAndUnzip(zipUrl: string, outputDir: string) {
-  const safeUrl = await assertSafeUrl(zipUrl)
-  const response = await fetch(safeUrl, {
+  const response = await safeFetch(zipUrl, {
     headers: {
       Referer: 'https://www.pixiv.net/',
       ...UA_HEADER,
     },
     signal: AbortSignal.timeout(30000),
   })
+  if (!response.ok) {
+    throw new Error(`Failed to download zip: ${response.status}`)
+  }
   const zipData = new Uint8Array(await response.arrayBuffer())
   if (zipData.length > UGOIRA_MAX_ZIP_BYTES) {
     throw new Error(`zip too large: ${zipData.length} bytes exceeds limit of ${UGOIRA_MAX_ZIP_BYTES}`)

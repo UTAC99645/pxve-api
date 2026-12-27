@@ -31,7 +31,7 @@ This branch (`main`) is the Deno edition. A `nodejs` branch provides a Node.js (
 
 ### Requirements
 
-Deno 2.x / unzip / ffmpeg
+Deno 2.9+ (verified with 2.9.10) / unzip / ffmpeg
 
 ### Installation & Running
 

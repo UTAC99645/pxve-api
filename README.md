@@ -35,7 +35,7 @@
 
 ### 环境要求
 
-Deno 2.x / unzip / ffmpeg
+Deno 2.9+（已验证 2.9.10） / unzip / ffmpeg
 
 ### 安装运行
 

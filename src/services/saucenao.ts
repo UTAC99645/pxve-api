@@ -1,12 +1,13 @@
 import { proxy } from 'hono/proxy'
-import { MAX_DOWNLOAD_BYTES, SAUCENAO_API_KEY, UA_HEADER } from '@lib/const.ts'
-import { assertSafeUrl } from '@lib/ssrf-guard.ts'
+import { MAX_DOWNLOAD_BYTES, getSaucenaoApiKey, UA_HEADER } from '@lib/const.ts'
+import { assertSafeUrl, safeFetch } from '@lib/ssrf-guard.ts'
 
 export async function saucenaoSearch(file: string | Blob) {
-  if (!SAUCENAO_API_KEY) throw new Error('SAUCENAO_API_KEY is not set')
+  const apiKey = getSaucenaoApiKey()
+  if (!apiKey) throw new Error('SAUCENAO_API_KEY is not set')
 
   const form = new FormData()
-  form.set('api_key', SAUCENAO_API_KEY)
+  form.set('api_key', apiKey)
   form.set('output_type', '2')
   form.set('numres', '30')
   form.set('dedupe', '2')
@@ -14,7 +15,7 @@ export async function saucenaoSearch(file: string | Blob) {
 
   if (typeof file == 'string') {
     await assertSafeUrl(file)
-    const fileResp = await fetch(file)
+    const fileResp = await safeFetch(file)
     const contentLength = fileResp.headers.get('content-length')
     if (contentLength) {
       const parsed = Number(contentLength)

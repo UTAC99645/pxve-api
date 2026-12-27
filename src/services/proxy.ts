@@ -66,12 +66,15 @@ export async function commonProxy(req: Request) {
     reqHeaders.set('cookie', PIXIV_COOKIE)
   }
 
-  const resp = await proxy(new Request(reqUrl, req), { headers: reqHeaders })
+  // `redirect: 'manual'` — never follow upstream redirects server-side
+  // (otherwise an allowed public URL could 302 to 127.0.0.1 / metadata IP).
+  const resp = await proxy(new Request(reqUrl, req), { headers: reqHeaders, redirect: 'manual' })
 
   const contentLength = resp.headers.get('content-length')
   if (contentLength) {
     const parsed = Number(contentLength)
     if (!Number.isNaN(parsed) && parsed > MAX_DOWNLOAD_BYTES) {
+      await resp.body?.cancel().catch(() => {})
       return new Response(null, { status: 413, statusText: 'Payload Too Large' })
     }
   }
@@ -81,12 +84,37 @@ export async function commonProxy(req: Request) {
     respHeaders.delete(key)
   })
 
-  // const buffer = await resp.arrayBuffer()
-  // if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
-  //   return new Response(null, { status: 413, statusText: 'Payload Too Large' })
-  // }
+  // Enforce MAX_DOWNLOAD_BYTES for chunked / lying Content-Length responses too.
+  let body: ReadableStream<Uint8Array> | null = resp.body as unknown as ReadableStream<Uint8Array> | null
+  if (body) {
+    const reader = body.getReader()
+    let total = 0
+    body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            controller.close()
+            return
+          }
+          total += value.byteLength
+          if (total > MAX_DOWNLOAD_BYTES) {
+            await reader.cancel().catch(() => {})
+            controller.error(new Error('Payload Too Large'))
+            return
+          }
+          controller.enqueue(value)
+        } catch (err) {
+          controller.error(err)
+        }
+      },
+      cancel(reason) {
+        return reader.cancel(reason).catch(() => {})
+      },
+    })
+  }
 
-  return new Response(resp.body, {
+  return new Response(body as BodyInit | null, {
     status: resp.status,
     statusText: resp.statusText,
     headers: respHeaders,

@@ -109,3 +109,49 @@ Deno.test('PixivApi - requestUrl requires url', async () => {
     assertEquals((e as Error).message, 'url cannot be empty')
   }
 })
+
+Deno.test('PixivApi - switchRefreshToken rotates primary and alts without dropping token', async () => {
+  const originalFetch = globalThis.fetch
+  const prevToken = Deno.env.get('PIXIV_ACCOUNT_TOKEN')
+  const prevAlts = Deno.env.get('PIXIV_ACCOUNT_TOKEN_ALTS')
+  const issuedTokens: string[] = []
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams(String(init?.body ?? ''))
+    issuedTokens.push(body.get('refresh_token') || '')
+    return new Response(
+      JSON.stringify({
+        response: { access_token: 'access', refresh_token: body.get('refresh_token'), expires_in: 3600 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  }) as typeof fetch
+
+  try {
+    Deno.env.set('PIXIV_ACCOUNT_TOKEN', 'primary-token')
+    Deno.env.set('PIXIV_ACCOUNT_TOKEN_ALTS', 'alt-token-1,alt-token-2')
+    const api = new PixivApi()
+    assertEquals(api.token, 'primary-token')
+
+    await api.switchRefreshToken()
+    assertEquals(api.token, 'alt-token-1')
+    await api.switchRefreshToken()
+    assertEquals(api.token, 'alt-token-2')
+    await api.switchRefreshToken()
+    assertEquals(api.token, 'primary-token')
+    assertEquals(issuedTokens, ['alt-token-1', 'alt-token-2', 'primary-token'])
+
+    // No alt tokens configured: must keep the primary token and force-refresh it.
+    Deno.env.delete('PIXIV_ACCOUNT_TOKEN_ALTS')
+    const solo = new PixivApi()
+    await solo.switchRefreshToken()
+    assertEquals(solo.token, 'primary-token')
+    assertEquals(issuedTokens.at(-1), 'primary-token')
+  } finally {
+    globalThis.fetch = originalFetch
+    if (prevToken === undefined) Deno.env.delete('PIXIV_ACCOUNT_TOKEN')
+    else Deno.env.set('PIXIV_ACCOUNT_TOKEN', prevToken)
+    if (prevAlts === undefined) Deno.env.delete('PIXIV_ACCOUNT_TOKEN_ALTS')
+    else Deno.env.set('PIXIV_ACCOUNT_TOKEN_ALTS', prevAlts)
+  }
+})

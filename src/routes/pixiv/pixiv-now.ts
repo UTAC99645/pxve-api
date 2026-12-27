@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { openApi } from 'hono-zod-openapi'
 import z from 'zod'
-import { getSessionUserMeta, request } from '@services/pixiv/pixiv-now.ts'
+import { getSessionUserMeta, hasControlChars, request } from '@services/pixiv/pixiv-now.ts'
 
 export const pixivNowRoute = new Hono()
 
@@ -32,7 +32,17 @@ pixivNowRoute.on(
   }),
   async c => {
     const slug = c.req.path.replace('/api/pixiv-now/http', '')
-    if (!slug || !/(^\/ajax|rpc)|(.+\.php$)/i.test(slug)) return
+    // 拒绝协议相对路径（//host/...）、反斜杠与控制字符，避免上游 URL 被解析到外部主机
+    if (
+      !slug ||
+      slug.startsWith('//') ||
+      slug.includes('\\') ||
+      /%2f|%5c/i.test(slug) ||
+      hasControlChars(slug) ||
+      !/(^\/ajax|rpc)|(.+\.php$)/i.test(slug)
+    ) {
+      return c.json({ error: 'Invalid path' }, 400)
+    }
 
     const token = getCookie(c, 'PHPSESSID') || c.req.header('x-auth')
     // 写操作必须在用户自己的凭证下执行，禁止回落到服务器 cookie
