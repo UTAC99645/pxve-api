@@ -16,6 +16,9 @@ RUN apk add --no-cache unzip ffmpeg
 USER deno
 
 # These steps will be re-run upon each file change in your working directory:
-COPY . .
+COPY --chown=deno:deno . .
+
+# Cache all dependencies (including dynamic worker entrypoints) at build time.
+RUN deno cache ./src/app.ts ./src/services/worker/webp-worker.ts ./src/services/worker/ugoira-worker.ts
 
 CMD ["run", "--allow-all", "./src/app.ts"]

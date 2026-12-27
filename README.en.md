@@ -71,6 +71,18 @@ docker build -t pxve-api .
 docker run -d -p 3021:3021 --env-file .env pxve-api
 ```
 
+### Vercel Deployment
+
+The root `Dockerfile` and `vercel.json` deploy through the Vercel Container Runtime (Beta); the image includes `unzip` / `ffmpeg` and pre-caches Deno dependencies.
+
+```bash
+vercel link --project pxve-api
+vercel env add PORT production   # set value to 3021
+vercel deploy --prod
+```
+
+> Set the Vercel project environment variable `PORT=3021` so traffic is routed to the container port. If you configure shared credentials (`PIXIV_COOKIE`, etc.), also set `API_TOKEN` or `ALLOW_PUBLIC_SHARED_CREDENTIALS=1`, and configure `ACCEPT_DOMAINS` as needed.
+
 ## 📝 Configuration
 
 ### Basic Configuration

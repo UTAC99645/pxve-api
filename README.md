@@ -75,6 +75,18 @@ docker build -t pxve-api .
 docker run -d -p 3021:3021 --env-file .env pxve-api
 ```
 
+### Vercel 部署
+
+项目根目录的 `Dockerfile` 与 `vercel.json` 使用 Vercel Container Runtime（Beta）部署，镜像内已安装 `unzip` / `ffmpeg` 并预缓存 Deno 依赖。
+
+```bash
+vercel link --project pxve-api
+vercel env add PORT production   # 值填 3021
+vercel deploy --prod
+```
+
+> 需要在 Vercel 项目环境变量中设置 `PORT=3021`，平台才会把流量路由到容器监听端口。配置共享凭证（`PIXIV_COOKIE` 等）后，请同时设置 `API_TOKEN` 或 `ALLOW_PUBLIC_SHARED_CREDENTIALS=1`，并按需配置 `ACCEPT_DOMAINS`。
+
 ## 📝 配置说明
 
 ### 基础配置

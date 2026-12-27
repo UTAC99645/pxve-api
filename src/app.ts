@@ -124,10 +124,14 @@ app.onError((err, c) => c.json(toPublicError(err), 500))
 
 const deduper = new RequestDeduper()
 const port = Number(Deno.env.get('PORT') ?? 3021)
-Deno.serve({ hostname: '0.0.0.0', port }, (req, ...args) =>
-  isDedupableRequest(req)
-    ? deduper.run(req.url, async () => await app.fetch(req, ...args))
-    : app.fetch(req, ...args)
-)
+// `deno task start/dev` 直接运行本文件时启动 HTTP 服务；
+// 被其他入口导入时只导出 app，由调用方自行驱动 app.fetch。
+if (import.meta.main) {
+  Deno.serve({ hostname: '0.0.0.0', port }, (req, ...args) =>
+    isDedupableRequest(req)
+      ? deduper.run(req.url, async () => await app.fetch(req, ...args))
+      : app.fetch(req, ...args)
+  )
+}
 
 export { app }
